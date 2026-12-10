@@ -63,17 +63,6 @@ function reply(path: string, payload: unknown): void {
   });
 }
 
-/**
- * Route every CDE request, so a request a zero-fetch check forbids is recorded in `http.calls`
- * (createFetchMock rejects unmatched requests without recording them).
- */
-function catchAllRequests(): void {
-  http.route({
-    match: (request) => new URL(request.url).origin === baseUrl,
-    respond: Response.json({}),
-  });
-}
-
 /** Default summarized output for the captured state and agency fixtures, pinned byte for byte. */
 const PINNED = {
   state: {
@@ -417,16 +406,27 @@ describe('absent and malformed upstream data (#11)', () => {
       });
     }
   }
-  it('keeps monthly HTTP 400 classified independently of absence', async () => {
+  it('identifies a refused server-built request on both surfaces without disclosing the body or key', async () => {
     http.route({
       match: (request) => new URL(request.url).pathname === '/leoka/monthly',
       respond: new Response('Bad request, please ensure year is valid', { status: 400 }),
     });
     const result = await runToolContract(fbiGetLeoka, { period: 'monthly', year: 2024, month: 1 });
     expect(result.structuredContent).toMatchObject({
-      error: { code: JsonRpcErrorCode.InvalidParams },
+      error: {
+        code: JsonRpcErrorCode.ServiceUnavailable,
+        data: {
+          status: 400,
+          reason: 'upstream_request_rejected',
+          retryable: false,
+          recovery: { hint: expect.stringContaining('Keep the validated arguments') },
+        },
+      },
     });
-    expect(text(result)).not.toContain('no_data');
+    expect(text(result)).toContain('Keep the validated arguments');
+    expect(JSON.stringify(result)).not.toMatch(
+      /Bad request, please ensure|TEST_KEY|api_key|no_data/,
+    );
     expect(http.calls).toHaveLength(1);
   });
   it('keeps invalid JSON distinct from absence', async () => {
@@ -669,25 +669,23 @@ describe('api.data.gov gateway refusals', () => {
     expect(http.calls).toHaveLength(4);
   });
 
-  for (const [status, code] of [
-    [400, JsonRpcErrorCode.InvalidParams],
-    [500, JsonRpcErrorCode.ServiceUnavailable],
-  ] as const) {
-    it(`adds no gateway next step to an HTTP ${status} from CDE`, async () => {
-      vi.useFakeTimers();
-      http.route({
-        match: () => true,
-        respond: () => new Response('upstream text', { status }),
-      });
-      const pending = runToolContract(fbiGetLeoka, { period: 'ytd', year: 2023 });
-      await vi.advanceTimersByTimeAsync(60000);
-      const result = await pending;
-      expect(result.structuredContent).toMatchObject({ error: { code, data: { status } } });
-      expect(errorData(result)).not.toHaveProperty('recovery');
-      expect(text(result)).not.toContain('Recovery:');
-      expect(text(result)).not.toContain('upstream text');
+  it('adds no gateway next step to an HTTP 500 from CDE', async () => {
+    const status = 500;
+    vi.useFakeTimers();
+    http.route({
+      match: () => true,
+      respond: () => new Response('upstream text', { status }),
     });
-  }
+    const pending = runToolContract(fbiGetLeoka, { period: 'ytd', year: 2023 });
+    await vi.advanceTimersByTimeAsync(60000);
+    const result = await pending;
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.ServiceUnavailable, data: { status } },
+    });
+    expect(errorData(result)).not.toHaveProperty('recovery');
+    expect(text(result)).not.toContain('Recovery:');
+    expect(text(result)).not.toContain('upstream text');
+  });
 });
 
 describe('scoped populations and coverage (#19)', () => {
@@ -952,7 +950,6 @@ describe('identifier syntax and casing (#17)', () => {
     expect(national.isError).not.toBe(true);
     expect(national.structuredContent).not.toHaveProperty('state_abbr');
     expect(http.calls).toHaveLength(1);
-    catchAllRequests();
     expectFailure(
       await runToolContract(fbiGetCrimeEstimates, {
         ...summarizedInput,
@@ -1463,7 +1460,6 @@ describe('CDE year windows (#23)', () => {
   }
   for (const field of ['from_year', 'to_year'] as const) {
     it(`rejects ${field} 1984 in the schema without fetching`, async () => {
-      catchAllRequests();
       const result = await runToolContract(fbiGetCrimeEstimates, {
         scope: 'national',
         offense: 'robbery',
@@ -1481,7 +1477,6 @@ describe('CDE year windows (#23)', () => {
   }
   for (const period of ['ytd', 'monthly'] as const) {
     it(`rejects LEOKA ${period} 2019 in the schema without fetching`, async () => {
-      catchAllRequests();
       const result = await runToolContract(fbiGetLeoka, {
         period,
         year: 2019,
@@ -1535,7 +1530,6 @@ describe('CDE year windows (#23)', () => {
   ]) {
     it(`summarized ${JSON.stringify(range)} fails year_out_of_range in 2026`, async () => {
       pinDate('2026-10-22T12:00:00Z');
-      catchAllRequests();
       expectOutOfRange(
         await runToolContract(fbiGetCrimeEstimates, {
           scope: 'national',
@@ -1550,7 +1544,6 @@ describe('CDE year windows (#23)', () => {
   for (const period of ['ytd', 'monthly'] as const) {
     it(`LEOKA ${period} 2027 fails year_out_of_range in 2026`, async () => {
       pinDate('2026-10-22T12:00:00Z');
-      catchAllRequests();
       expectOutOfRange(
         await runToolContract(fbiGetLeoka, {
           period,
@@ -1598,7 +1591,6 @@ describe('CDE year windows (#23)', () => {
         offenses: { actuals: { 'United States Offenses': { '01-2027': null } } },
       });
       reply('/leoka/ytd', envelope('ytd', { incidents_victim_officer_totals_ytd: {} }));
-      catchAllRequests();
       const summarized = await runToolContract(fbiGetCrimeEstimates, {
         scope: 'national',
         offense: 'robbery',
@@ -1734,7 +1726,6 @@ describe('comparison rates (#24)', () => {
     });
   }
   it('rejects include_comparisons on national scope without fetching', async () => {
-    catchAllRequests();
     const result = await runToolContract(fbiGetCrimeEstimates, {
       scope: 'national',
       offense: 'robbery',

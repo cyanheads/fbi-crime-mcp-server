@@ -735,7 +735,7 @@ describe('fbi_get_arrests include_monthly', () => {
 
   for (const [status, code] of [
     [404, JsonRpcErrorCode.NotFound],
-    [400, JsonRpcErrorCode.InvalidParams],
+    [400, JsonRpcErrorCode.ServiceUnavailable],
     [403, JsonRpcErrorCode.Forbidden],
   ] as const) {
     it(`a counts HTTP ${status} fails the call with one request per leg`, async () => {

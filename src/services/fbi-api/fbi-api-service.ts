@@ -96,9 +96,23 @@ const GATEWAY_RECOVERY = new Map<number, string>([
   ],
 ]);
 
-/** A fetchWithTimeout 403 or 429 rebuilt with its gateway recovery hint; any other error unchanged. */
-function withGatewayRecovery(error: unknown): unknown {
+/** Classify CDE's refusal of a validated request and attach recovery for gateway failures. */
+function withCdeRecovery(error: unknown): unknown {
   if (!(error instanceof McpError) || typeof error.data?.status !== 'number') return error;
+  if (error.data.status === 400) {
+    return serviceUnavailable(
+      'FBI Crime Data Explorer refused a request built by this server.',
+      {
+        status: 400,
+        reason: 'upstream_request_rejected',
+        retryable: false,
+        recovery: {
+          hint: 'Keep the validated arguments and report the refused request to the server maintainer with the tool name and requested scope or period.',
+        },
+      },
+      { cause: error },
+    );
+  }
   const hint = GATEWAY_RECOVERY.get(error.data.status);
   if (!hint) return error;
   return new McpError(
@@ -154,7 +168,7 @@ export class FbiApiService {
         const response = await fetchWithTimeout(url, Math.min(this.timeoutMs, remainingMs), ctx, {
           signal,
         }).catch((error: unknown) => {
-          throw withGatewayRecovery(error);
+          throw withCdeRecovery(error);
         });
         const body = await response.text();
         if (/^\s*<(!DOCTYPE\s+html|html[\s>])/i.test(body)) {
