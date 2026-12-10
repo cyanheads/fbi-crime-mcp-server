@@ -129,6 +129,85 @@ describe('fbiGetCrimeEstimates', () => {
     expect(jan?.actual_count).toBe(102500);
   });
 
+  it('relays null, zero, and positive rates while replacing only the sentinel on both surfaces', async () => {
+    mockGetSummarizedAgency.mockResolvedValue(
+      FbiSummarizedResponseSchema.parse({
+        offenses: {
+          rates: {
+            'Washington Offenses': { '01-2024': -1, '02-2024': 0, '03-2024': 2.8 },
+            'Washington Clearances': { '01-2024': -1, '02-2024': 0, '03-2024': null },
+            'Bellevue Police Department Offenses': { '01-2024': -1, '02-2024': 0, '03-2024': null },
+            'Bellevue Police Department Clearances': { '01-2024': -1, '02-2024': 0 },
+          },
+          actuals: {
+            'Bellevue Police Department Offenses': { '01-2024': 0, '02-2024': 0, '03-2024': null },
+            'Bellevue Police Department Clearances': {
+              '01-2024': 0,
+              '02-2024': 0,
+              '03-2024': null,
+            },
+          },
+        },
+        populations: {
+          participated_population: {
+            Washington: { '01-2024': 0, '02-2024': 1000000 },
+            'Bellevue Police Department': { '01-2024': 0, '02-2024': 151520 },
+          },
+        },
+        tooltips: { 'Percent of Population Coverage': { Washington: { '01-2024': 0 } } },
+      }),
+    );
+    const result = await runToolContract(fbiGetCrimeEstimates, {
+      scope: 'agency',
+      ori: 'WA0170200',
+      offense: 'homicide',
+      from_year: 2024,
+      to_year: 2024,
+      to_month: 3,
+      include_comparisons: true,
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      months: [
+        {
+          rate_per_100k: null,
+          clearance_rate_per_100k: null,
+          actual_count: 0,
+          clearance_count: 0,
+          participated_population: 0,
+        },
+        {
+          rate_per_100k: 0,
+          clearance_rate_per_100k: 0,
+          actual_count: 0,
+          clearance_count: 0,
+          participated_population: 151520,
+        },
+        {
+          rate_per_100k: null,
+          clearance_rate_per_100k: null,
+          actual_count: null,
+          clearance_count: null,
+        },
+      ],
+      comparisons: [
+        {
+          entity_name: 'Washington',
+          months: [
+            { rate_per_100k: null, clearance_rate_per_100k: null, population_coverage_percent: 0 },
+            { rate_per_100k: 0, clearance_rate_per_100k: 0 },
+            { rate_per_100k: 2.8, clearance_rate_per_100k: null },
+          ],
+        },
+      ],
+    });
+    const body = rendered(result);
+    expect(body).toContain('| 2024 | 01 | — | — | 0 | 0 | — | 0 | — |');
+    expect(body).toContain('| 2024 | 02 | 0 | 0 | 0 | 0 | — | 151,520 | — |');
+    expect(body).toContain('| 2024 | 01 | — | — | — | 0 | 0% |');
+    expect(body).toContain('| 2024 | 03 | 2.8 | — | — | — | — |');
+  });
+
   it.each([true, false])(
     'returns all 504 captured months in one call on both surfaces, include_comparisons=%s',
     async (include_comparisons) => {

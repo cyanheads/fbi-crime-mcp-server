@@ -7,6 +7,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { cdeRate } from '@/mcp-server/tools/cde-monthly.js';
 import { resolveScopedRange, scopedRangeFields } from '@/mcp-server/tools/cde-scoped-range.js';
 import {
   escapeMarkdown,
@@ -102,14 +103,28 @@ const CrimeEstimatesOutputSchema = z.object({
             .number()
             .nullable()
             .optional()
-            .describe('Offense rate per 100,000 participating population.'),
+            .describe('Offense rate per 100,000 participating population. Null when unavailable.'),
           clearance_rate_per_100k: z
             .number()
             .nullable()
             .optional()
-            .describe('Clearance rate per 100,000 participating population.'),
-          actual_count: z.number().nullable().optional().describe('Raw offense count.'),
-          clearance_count: z.number().nullable().optional().describe('Raw clearance count.'),
+            .describe(
+              'Clearance rate per 100,000 participating population. Null when unavailable.',
+            ),
+          actual_count: z
+            .number()
+            .nullable()
+            .optional()
+            .describe(
+              'Raw offense count. CDE may use zero as a placeholder when participating population is zero.',
+            ),
+          clearance_count: z
+            .number()
+            .nullable()
+            .optional()
+            .describe(
+              'Raw clearance count. CDE may use zero as a placeholder when participating population is zero.',
+            ),
           population: z
             .number()
             .nullable()
@@ -206,7 +221,7 @@ function formatCrimeEstimates(result: z.infer<typeof CrimeEstimatesOutputSchema>
 
 export const fbiGetCrimeEstimates = tool('fbi_get_crime_estimates', {
   title: 'FBI Get Crime Estimates',
-  description: `Monthly offense rates (per 100,000 participating population), raw counts, population denominators and provider reporting coverage from FBI CDE, January ${FLOOR_YEAR} through the current year; current-year months past the latest data return null values. National scope omits identifiers; state requires only state_abbr; agency requires only ori. Identifiers are case-insensitive; start must be no later than end. Set include_comparisons on state or agency scope to also get the comparison rates CDE sends for the same months (an agency's state and the United States, or a state's United States). Missing coverage stays null and participation may be incomplete. Offenses: violent-crime, property-crime, robbery, burglary, larceny, motor-vehicle-theft, arson, aggravated-assault, rape, homicide.`,
+  description: `Monthly offense rates (per 100,000 participating population), raw counts, population denominators and provider reporting coverage from FBI CDE, January ${FLOOR_YEAR} through the current year. Missing rates are null. CDE may use zero counts as placeholders when participating population is zero. National scope omits identifiers; state requires only state_abbr; agency requires only ori. Identifiers are case-insensitive; start must be no later than end. Set include_comparisons on state or agency scope to also get the comparison rates CDE sends for the same months (an agency's state and the United States, or a state's United States). Missing coverage stays null and participation may be incomplete. Offenses: violent-crime, property-crime, robbery, burglary, larceny, motor-vehicle-theft, arson, aggravated-assault, rape, homicide.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   errors: [
@@ -336,8 +351,8 @@ export const fbiGetCrimeEstimates = tool('fbi_get_crime_estimates', {
     const months = monthKeys.map(({ key, year, month }) => ({
       year,
       month,
-      rate_per_100k: rateData[key] ?? null,
-      clearance_rate_per_100k: clearanceRateData[key] ?? null,
+      rate_per_100k: cdeRate(rateData[key]),
+      clearance_rate_per_100k: cdeRate(clearanceRateData[key]),
       actual_count: actualData[key] ?? null,
       clearance_count: clearanceActualData[key] ?? null,
       population: own.population?.[key] ?? null,
@@ -364,8 +379,8 @@ export const fbiGetCrimeEstimates = tool('fbi_get_crime_estimates', {
             months: monthKeys.map(({ key, year, month }) => ({
               year,
               month,
-              rate_per_100k: offenses?.[key] ?? null,
-              clearance_rate_per_100k: clearances?.[key] ?? null,
+              rate_per_100k: cdeRate(offenses?.[key]),
+              clearance_rate_per_100k: cdeRate(clearances?.[key]),
               population: theirs.population?.[key] ?? null,
               participated_population: theirs.participated?.[key] ?? null,
               population_coverage_percent: theirs.coverage?.[key] ?? null,

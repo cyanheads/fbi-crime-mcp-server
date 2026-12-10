@@ -540,7 +540,87 @@ describe('fbi_get_nibrs_breakdown include_monthly', () => {
     expect(text(result)).not.toContain('| -1 |');
   });
 
-  it('an all-null totals payload still fails no_data with include_monthly', async () => {
+  it.each([
+    [2024, 1, 1514458],
+    [2020, 8, 1573189],
+  ])(
+    'relays fully covered monthly rows with unavailable category totals for %i-%i',
+    async (year, month, population) => {
+      const mm = String(month).padStart(2, '0');
+      const key = `${mm}-${year}`;
+      replyView(`${sapd}/09C`, 'totals', capture('nibrs-agency-unknown-13a-2023'));
+      replyView(`${sapd}/09C`, 'counts', {
+        offenses: {
+          actuals: { 'San Antonio Police Department Offenses': { [key]: 0 } },
+          rates: { 'San Antonio Police Department Offenses': { [key]: 0 } },
+        },
+        populations: {
+          participated_population: { 'San Antonio Police Department': { [key]: population } },
+        },
+      });
+      const result = await runToolContract(fbiGetNibrsBreakdown, {
+        scope: 'agency',
+        ori: 'TXSPD0000',
+        offense: '09C',
+        from_year: year,
+        from_month: month,
+        to_year: year,
+        to_month: month,
+        include_monthly: true,
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        victim: { sex: { Male: null } },
+        monthly: [
+          { year, month, actual_count: 0, rate_per_100k: 0, participated_population: population },
+        ],
+      });
+      expect(text(result)).toContain(
+        `| ${year} | ${mm} | 0 | — | 0 | — | — | ${population.toLocaleString('en-US')} | — |`,
+      );
+      const notice =
+        'CDE sent no category breakdown. Monthly participation does not establish NIBRS submission or zero offenses.';
+      expect(result.structuredContent).toMatchObject({ notice });
+      expect(text(result)).toContain(notice);
+    },
+  );
+
+  it.each(['omitted', 'null', 'zero'] as const)(
+    'keeps no_data with %s month data even with positive participation outside the requested window',
+    async (missing) => {
+      replyView(`${sapd}/09C`, 'totals', capture('nibrs-agency-unknown-13a-2023'));
+      const january = missing === 'omitted' ? {} : { '01-2024': missing === 'null' ? null : 0 };
+      const months = { '11-2023': 20, '12-2023': 20, ...january };
+      replyView(`${sapd}/09C`, 'counts', {
+        offenses: {
+          actuals: { 'San Antonio Police Department Offenses': months },
+          rates: {},
+        },
+        populations: { participated_population: { 'San Antonio Police Department': months } },
+      });
+      const result = await runToolContract(fbiGetNibrsBreakdown, {
+        scope: 'agency',
+        ori: 'TXSPD0000',
+        offense: '09C',
+        from_year: 2023,
+        from_month: 12,
+        to_year: 2024,
+        to_month: 1,
+        include_monthly: true,
+      });
+      expectReason(result, 'no_data', JsonRpcErrorCode.NotFound);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          message: expect.stringContaining('positive participating population for 12-2023'),
+        },
+      });
+      expect(text(result)).toContain('positive participating population for 12-2023');
+      expect(text(result)).not.toContain('fbi_get_arrests');
+      expect(text(result)).not.toContain('11-2023');
+    },
+  );
+
+  it('keeps no_data when the monthly view names no scoped series', async () => {
     replyView('/nibrs/agency/QQ0000000/13A', 'totals', capture('nibrs-agency-unknown-13a-2023'));
     replyView(
       '/nibrs/agency/QQ0000000/13A',
@@ -555,6 +635,9 @@ describe('fbi_get_nibrs_breakdown include_monthly', () => {
       ...year2023,
     });
     expectReason(result, 'no_data', JsonRpcErrorCode.NotFound);
+    expect(text(result)).toContain('CDE sent no scoped monthly series.');
+    expect(text(result)).toContain('fbi_search_agencies');
+    expect(text(result)).not.toContain('fbi_get_arrests');
   });
 
   it('returns an empty monthly, said in text, when the counts view names no series', async () => {
@@ -642,7 +725,7 @@ describe('fbi_get_nibrs_breakdown nulls, zeros, and malformed payloads', () => {
     expect(http.calls).toHaveLength(1);
     const body = text(result);
     expect(body).toContain(
-      'CDE has no NIBRS data for offense 13A (Aggravated Assault) for agency ZZ0000000, 01-2023 to 12-2023; its data runs through 10/2026.',
+      'CDE has no NIBRS category counts for offense 13A (Aggravated Assault) for agency ZZ0000000, 01-2023 to 12-2023; its data runs through 10/2026.',
     );
     expect(body).toContain('fbi_search_agencies');
     expect(result.structuredContent).toMatchObject({
@@ -686,9 +769,9 @@ describe('fbi_get_nibrs_breakdown nulls, zeros, and malformed payloads', () => {
     expectReason(result, 'no_data', JsonRpcErrorCode.NotFound);
     const hint = (result.structuredContent as { error: { data: { recovery: { hint: string } } } })
       .error.data.recovery.hint;
-    expect(hint).not.toContain('it recorded no incidents');
+    expect(hint).toContain('does not establish that the agency recorded no incidents');
     expect(hint).toContain('not submitted');
-    expect(hint).toContain('fbi_get_arrests');
+    expect(hint).not.toContain('fbi_get_arrests');
     expect(hint).toContain('include_monthly');
     expect(text(result)).toContain(hint);
   });
@@ -720,7 +803,7 @@ describe('fbi_get_nibrs_breakdown nulls, zeros, and malformed payloads', () => {
     });
     expectReason(result, 'no_data', JsonRpcErrorCode.NotFound);
     expect(text(result)).toContain(
-      'CDE has no NIBRS data for offense 13A (Aggravated Assault) for the nation, 01-2023 to 12-2023.',
+      'CDE has no NIBRS category counts for offense 13A (Aggravated Assault) for the nation, 01-2023 to 12-2023.',
     );
     expect(text(result)).not.toContain('its data runs through');
     expect(text(result)).toContain('try a wider window that ends by that month');

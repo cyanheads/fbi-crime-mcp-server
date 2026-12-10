@@ -79,6 +79,11 @@ type MonthlyRow<C extends string, R extends string> = {
 /** CDE's month key; months outside 01–12 fail the parse. */
 const MONTH_KEY = /^(0[1-9]|1[0-2])-(\d{4})$/;
 
+/** Convert CDE's missing-rate sentinel to null while preserving actual zero rates. */
+export function cdeRate(value: number | null | undefined): number | null {
+  return value === -1 ? null : (value ?? null);
+}
+
 function columnEntries<K extends string>(columns: Columns<K>): [K, SeriesColumn][] {
   return Object.entries<SeriesColumn>(columns) as [K, SeriesColumn][];
 }
@@ -143,7 +148,7 @@ export function monthlySeries<C extends string, R extends string>(spec: {
       month: z.number().int().min(1).max(12).describe('Month (1–12).'),
       ...nullableNumbers(
         spec.counts,
-        'In a month whose participated_population is null no agency reported, so the count is not a reported zero.',
+        'Without positive participated_population a zero can be a placeholder, not a reported zero.',
       ),
       ...nullableNumbers(
         spec.rates,
@@ -157,7 +162,7 @@ export function monthlySeries<C extends string, R extends string>(spec: {
         .number()
         .nullable()
         .describe(
-          'Population covered by the agencies that reported for the month; null when none reported.',
+          'Population covered by the agencies that reported for the month; null when unavailable.',
         ),
       population_coverage_percent: z
         .number()
@@ -214,10 +219,7 @@ export function monthlySeries<C extends string, R extends string>(spec: {
                 countSeries.map(([field, series]) => [field, series[key] ?? null]),
               ),
               ...Object.fromEntries(
-                rateSeries.map(([field, series]) => {
-                  const rate = series[key] ?? null;
-                  return [field, rate === -1 ? null : rate];
-                }),
+                rateSeries.map(([field, series]) => [field, cdeRate(series[key])]),
               ),
               population: population?.[key] ?? null,
               participated_population: participated?.[key] ?? null,
@@ -233,7 +235,7 @@ export function monthlySeries<C extends string, R extends string>(spec: {
       const columns = [...counts, ...rates];
       return [
         '',
-        'Monthly counts: rates are per 100,000 participating population; — means CDE sent no value. A month with no participating population had no reporting agencies, so its counts are not reported zeros.',
+        'Monthly counts: rates are per 100,000 participating population; — means unavailable. Without positive participating population, counts may be placeholders and are not reported zeros on that evidence alone.',
         '',
         '### Monthly counts',
         `| Year | Month | ${columns.map(([, column]) => column.header).join(' | ')} | Population | Participating population | Population coverage |`,

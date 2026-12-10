@@ -149,9 +149,14 @@ const MONTHLY = monthlySeries({
  * offense with no reported incidents in the window, for a window after its latest data month, and
  * for months an agency has not submitted, so no hint reads the nulls as no incidents.
  */
-function noDataHint(range: ResolvedScopedRange): string {
-  if (range.scope === 'agency')
-    return 'Confirm the ORI with fbi_search_agencies, which also shows whether the agency reports to NIBRS (is_nibrs) and since when (nibrs_start_date); request a window after that date. CDE also returns no values for months the agency has not submitted, often the latest ones, so before reading this as no incidents of this offense, check with fbi_get_arrests and include_monthly that every month of the window has a participated_population.';
+function noDataHint(range: ResolvedScopedRange, monthlyRequested: boolean): string {
+  if (range.scope === 'agency') {
+    const confirm =
+      'Confirm the ORI with fbi_search_agencies and check its NIBRS start date. Try a window after that date and through the latest CDE data month.';
+    return monthlyRequested
+      ? confirm
+      : `${confirm} CDE also returns no values for months the agency has not submitted. Use include_monthly to inspect CDE's coverage. An unavailable breakdown does not establish that the agency recorded no incidents of this offense.`;
+  }
   if (range.scope === 'state')
     return "Confirm state_abbr is a US state or territory abbreviation. A valid state also returns no values for a window with no reported incidents of this offense, or one after CDE's latest data month (named in the message when CDE reports it); try a wider window that ends by that month.";
   return 'CDE returns no values nationally for a window with no reported incidents of this offense, or one after its latest data month (named in the message when CDE reports it); try a wider window that ends by that month.';
@@ -159,7 +164,7 @@ function noDataHint(range: ResolvedScopedRange): string {
 
 export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
   title: 'FBI Get NIBRS Breakdown',
-  description: `NIBRS incident breakdowns reported to FBI CDE for one offense, for the nation, a state, or an agency, summed over a month window from January ${FLOOR_YEAR} through the current year. Returns victim counts by age, sex, race, location, ethnicity, and relationship to the offender; offender counts by age, sex, race, and ethnicity; and offense counts by weapon and related offense, with every category CDE reports, zeros included. Each dimension is tallied separately and their sums can differ, so no dimension stands in for another's total. offense is required (codes are listed on the field). National scope omits identifiers; state requires only state_abbr; agency requires only ori (look it up with fbi_search_agencies). When CDE has no value for any category, as for an unrecognized state or ORI, a window with no NIBRS data, or an offense with no reported incidents in the window, the call fails with no_data. Set include_monthly for month-by-month offense and clearance counts and rates with population and reporting coverage; a month with no participating population, as before an agency's NIBRS start, is not a reported zero.`,
+  description: `NIBRS incident breakdowns reported to FBI CDE for one offense, for the nation, a state, or an agency, summed over a month window from January ${FLOOR_YEAR} through the current year. Returns victim counts by age, sex, race, location, ethnicity, and relationship to the offender; offender counts by age, sex, race, and ethnicity; and offense counts by weapon and related offense, with every category CDE reports, zeros included. Each dimension is tallied separately and their sums can differ, so no dimension stands in for another's total. offense is required (codes are listed on the field). National scope omits identifiers; state requires only state_abbr; agency requires only ori (look it up with fbi_search_agencies). Set include_monthly for offense and clearance counts and rates, population, and coverage by month. All-null category totals fail with no_data unless include_monthly is true and CDE shows positive participating population for every requested month. Monthly participation does not establish NIBRS submission or zero offenses.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   errors: [
@@ -197,9 +202,9 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
     {
       reason: 'no_data',
       code: JsonRpcErrorCode.NotFound,
-      when: "CDE returned no value for any category: an unrecognized state or ORI, no NIBRS data for the window, a window after CDE's latest data month, months an agency has not submitted, or no reported incidents of the offense in the window.",
+      when: 'CDE returned no value for any category and the requested months lack complete positive participation evidence or include_monthly was omitted.',
       recovery:
-        "Confirm the identifier first (the ORI and its NIBRS start date with fbi_search_agencies, or state_abbr), then try a wider window that ends by CDE's latest data month; for an agency, check with fbi_get_arrests and include_monthly which months it submitted.",
+        "Confirm the identifier and choose a window within CDE's data dates. Use include_monthly to inspect participating population.",
     },
   ],
 
@@ -256,6 +261,15 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
     monthly: MONTHLY.field,
   }),
 
+  enrichment: {
+    notice: z
+      .string()
+      .optional()
+      .describe(
+        'Present when CDE supplied monthly rows with positive participating population for the full window but no category counts.',
+      ),
+  },
+
   async handler(input, ctx) {
     ctx.log.info('fbi_get_nibrs_breakdown', {
       scope: input.scope,
@@ -274,6 +288,7 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
     );
     const { victim, offender, offense } = data;
     const maxDataDate = data.cde_properties?.max_data_date?.UCR;
+    const monthly = counts === undefined ? undefined : MONTHLY.rows(counts);
 
     if (
       allCountsNull([
@@ -282,10 +297,36 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
         ...Object.values(offense),
       ])
     ) {
-      throw ctx.fail(
-        'no_data',
-        `CDE has no NIBRS data for offense ${input.offense} (${OFFENSE_LABELS[input.offense]}) for ${scopeLabel(range)}, ${range.from} to ${range.to}${maxDataDate ? `; its data runs through ${maxDataDate}` : ''}.`,
-        { recovery: { hint: noDataHint(range) } },
+      const from = input.from_year * 12 + input.from_month;
+      const to = input.to_year * 12 + input.to_month;
+      const participating = monthly?.filter(({ year, month, participated_population }) => {
+        const position = year * 12 + month;
+        return (
+          participated_population !== null &&
+          participated_population > 0 &&
+          position >= from &&
+          position <= to
+        );
+      });
+      if (participating?.length !== to - from + 1) {
+        let coverage = '';
+        if (monthly === null) coverage = ' CDE sent no scoped monthly series.';
+        else if (participating?.length) {
+          const months = participating.map(
+            ({ year, month }) => `${String(month).padStart(2, '0')}-${year}`,
+          );
+          coverage = ` CDE shows positive participating population for ${months.join(', ')}.`;
+        } else if (monthly !== undefined) {
+          coverage = ' CDE shows no requested month with positive participating population.';
+        }
+        throw ctx.fail(
+          'no_data',
+          `CDE has no NIBRS category counts for offense ${input.offense} (${OFFENSE_LABELS[input.offense]}) for ${scopeLabel(range)}, ${range.from} to ${range.to}${maxDataDate ? `; its data runs through ${maxDataDate}` : ''}.${coverage}`,
+          { recovery: { hint: noDataHint(range, input.include_monthly) } },
+        );
+      }
+      ctx.enrich.notice(
+        'CDE sent no category breakdown. Monthly participation does not establish NIBRS submission or zero offenses.',
       );
     }
     const lastUpdated = data.cde_properties?.last_refresh_date?.UCR;
@@ -298,7 +339,7 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
       offense_details: offense,
       ...(lastUpdated && { data_last_updated: lastUpdated }),
       ...(maxDataDate && { max_data_date: maxDataDate }),
-      ...(counts && { monthly: MONTHLY.rows(counts) ?? [] }),
+      ...(monthly !== undefined && { monthly: monthly ?? [] }),
     };
   },
 
