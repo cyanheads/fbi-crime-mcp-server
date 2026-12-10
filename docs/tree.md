@@ -1,6 +1,6 @@
 # fbi-crime-mcp-server - Directory Structure
 
-Generated on: 2026-11-16 10:21:40
+Generated on: 2026-12-10 14:05:04
 
 ```text
 fbi-crime-mcp-server/
@@ -163,6 +163,7 @@ fbi-crime-mcp-server/
 │   │       │   ├── get-human-trafficking.tool.ts
 │   │       │   ├── get-leoka.tool.ts
 │   │       │   ├── get-nibrs-breakdown.tool.ts
+│   │       │   ├── get-nibrs-estimates.tool.ts
 │   │       │   ├── get-participation.tool.ts
 │   │       │   ├── get-police-employees.tool.ts
 │   │       │   ├── list-code-table.tool.ts
@@ -171,6 +172,8 @@ fbi-crime-mcp-server/
 │   │       ├── cde-scoped-range.ts
 │   │       └── cde-totals.ts
 │   ├── services/
+│   │   ├── bjs/
+│   │   │   └── bjs-service.ts
 │   │   └── fbi-api/
 │   │       ├── fbi-api-service.ts
 │   │       └── types.ts
@@ -252,6 +255,7 @@ fbi-crime-mcp-server/
 │   │   ├── get-human-trafficking.tool.test.ts
 │   │   ├── get-leoka.tool.test.ts
 │   │   ├── get-nibrs-breakdown.tool.test.ts
+│   │   ├── get-nibrs-estimates.tool.test.ts
 │   │   ├── get-participation.tool.test.ts
 │   │   ├── get-police-employees.tool.test.ts
 │   │   ├── list-code-table.tool.test.ts

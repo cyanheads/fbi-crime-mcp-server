@@ -6,11 +6,12 @@
 
 | Name | Description | Key Inputs | Annotations |
 |:-----|:------------|:-----------|:------------|
-| `fbi_search_agencies` | Agencies in one state with ORI, type, counties, and NIBRS status; local filters and paging over the CDE state directory. | `state_abbr`, `name_contains`, `county`, `agency_type`, `limit`, `offset` | `readOnlyHint` |
+| `fbi_search_agencies` | Agencies in one state with ORI, type, counties, and NIBRS status; local filters and paging over the CDE state directory. | `state_abbr`, `ori`, `name_contains`, `county`, `agency_type`, `limit`, `offset` | `readOnlyHint` |
 | `fbi_get_crime_estimates` | Monthly CDE summarized offense rates and actual counts for the selected entity; opt-in comparison rates. | `scope` (national/state/agency), `offense`, `state_abbr` or `ori`, `from_year`/`from_month`, `to_year`/`to_month`, `include_comparisons` | `readOnlyHint` |
 | `fbi_get_hate_crimes` | Hate crime incident and bias-section totals summed over a month window; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `bias`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
 | `fbi_get_arrests` | Arrest totals by offense, arrestee sex and race, and age; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `offense`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
 | `fbi_get_nibrs_breakdown` | NIBRS victim, offender, and offense category totals for one offense; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `offense`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
+| `fbi_get_nibrs_estimates` | BJS annual weighted national incident, offense, and victimization estimates with published uncertainty and suppression. | `dataset`, `year`, `indicator`, `estimate_type`, `domain`, `domain_value`, `stratum`, `limit`, `offset` | `readOnlyHint` |
 | `fbi_get_leoka` | Officer fatality trends, raw CDE YTD totals, weapons, circumstances, demographics, and timelines. | `period` (ytd/monthly), `year`, `month` (required for monthly) | `readOnlyHint` |
 | `fbi_get_police_employees` | Annual law enforcement staffing: sworn officers and civilians by sex, employees per 1,000 people, participated population, coverage; national/state/agency. | `scope`, `state_abbr` or `ori`, `from_year`, `to_year` | `readOnlyHint` |
 | `fbi_get_agency` | Unavailable: decommissioned UCR agency profile; `fbi_search_agencies` covers ORI, type, counties, and NIBRS status. | `ori` (unused) | `readOnlyHint` |
@@ -19,7 +20,7 @@
 | `fbi_get_arson` | Unavailable: use `fbi_get_crime_estimates` with `offense="arson"`. | `scope`, `state_abbr`, `since_year`, `until_year` (unused) | `readOnlyHint` |
 | `fbi_list_code_table` | Unavailable: decommissioned UCR code tables. | `table` (unused) | `readOnlyHint` |
 
-Seven tools are callable; five unavailable definitions retain their schemas and disabled reasons in the operator landing page and internal manifest. `disabledTool` omits them from MCP registration, so their stub handlers cannot run through MCP.
+Eight tools are callable; five unavailable definitions retain their schemas and disabled reasons in the operator landing page and internal manifest. `disabledTool` omits them from MCP registration, so their stub handlers cannot run through MCP.
 
 ### Resources
 
@@ -37,9 +38,9 @@ None — this is a data-oriented server.
 
 ## Overview
 
-`fbi-crime-mcp-server` exposes the surviving FBI Crime Data Explorer (CDE) endpoints: the summarized offense series, the state agency directory, hate-crime, arrest, and NIBRS totals, LEOKA, and the annual law enforcement employees series. Seven tools return data; five legacy tools are disabled, no resources are registered, and one skill (`fbi-crime-guide`) is served.
+`fbi-crime-mcp-server` exposes the surviving FBI Crime Data Explorer (CDE) endpoints: the summarized offense series, the state agency directory, hate-crime, arrest, and NIBRS totals, LEOKA, and the annual law enforcement employees series. A separate service reads six BJS tables for weighted national NIBRS estimates. Eight tools return data; five legacy tools are disabled, no resources are registered, and one skill (`fbi-crime-guide`) is served.
 
-The summarized tool returns offense/clearance rates per 100,000 participating population, actual counts and nullable provider populations/coverage by month for national, state, or agency scope. `entity_name` comes from scoped actuals; `data_last_updated` and `max_data_date` retain provider dates. With `include_comparisons` on state or agency scope it also returns `comparisons`: the rates, populations, and coverage CDE sends for the comparison entities (an agency's state and the United States, or a state's United States) for exactly the scoped months. Scoped rows never take comparison values. It does not return the former annual adjusted estimates, county agency lists, agency participation metadata, or separate legacy/revised rape fields.
+The summarized tool returns offense/clearance rates per 100,000 participating population, actual counts and nullable provider populations/coverage by month for national, state, or agency scope. `entity_name` comes from scoped actuals; `data_last_updated` and `max_data_date` retain provider dates. With `include_comparisons` on state or agency scope it also returns `comparisons`: the rates, populations, and coverage CDE sends for the comparison entities (an agency's state and the United States, or a state's United States) for exactly the scoped months. Scoped rows never take comparison values. Unavailable rates (`-1`) are null on both series, even when the provider reports a zero count. It does not return the former annual adjusted estimates, county agency lists, agency participation metadata, or separate legacy/revised rape fields.
 
 The hate-crime, arrest, and NIBRS tools return category-to-count maps for a `type=totals` window summed by CDE, at the same three scopes, plus an opt-in `monthly` series from `type=counts`. `fbi_get_police_employees` returns one row per year of male and female sworn officers, male and female civilians, CDE's published employees per 1,000 people, participated population, and coverage; years are whole (`from_year`/`to_year`), not months. `fbi_search_agencies` fetches one state's full agency directory and filters, sorts (agency name, then ORI), and pages it locally; it is the ORI discovery step for agency scope.
 
@@ -65,16 +66,18 @@ With `include_monthly`, each tool also returns `monthly`: one row per month of t
 | `fbi_get_arrests` | `arrest_count` | `rate_per_100k` |
 | `fbi_get_nibrs_breakdown` | `actual_count`, `clearance_count` | `rate_per_100k`, `clearance_rate_per_100k` |
 
-CDE's `-1` rate (a month with no participating population) becomes `null`, and a count in a month whose `participated_population` is null is not a reported zero. For hate crimes and arrests, an unrecognized state or ORI returns an empty `monthly`; NIBRS fails with `no_data` before `monthly` is built.
+CDE's unavailable rate sentinel `-1` becomes `null`, and a count in a month whose `participated_population` is null is not a reported zero. For hate crimes and arrests, an unrecognized state or ORI returns an empty `monthly`; NIBRS fails with `no_data` for an unrecognized identifier.
 
 ### LEOKA output
 
 | Fields | Shape |
 |:-------|:------|
 | `totals` | `total_officers`, `total_incidents`, `total_officers_dod`, `total_officers_doi`, `total_incidents_dod`, `total_incidents_doi` |
-| `weapons`, `officer_activity`, `lighting_conditions` | Category → count |
-| `body_armor_worn`, `location_of_attack`, `offender_previously_known_to_agency`, `offender_prior_mental_illness`, `offender_prior_relationship`, `officer_circumstances_time_of_attack`, `officer_incident_type`, `officer_type_of_assignment`, `weather_conditions` | Category → count |
-| `offender_demographic`, `officer_demographic` | Dimension → category → count |
+| `officer_activity`, `lighting_conditions`, `officer_incident_type`, `officer_type_of_assignment`, `weather_conditions` | Accidental officer deaths by category |
+| `body_armor_worn`, `location_of_attack`, `officer_circumstances_time_of_attack` | Feloniously killed officers by category |
+| `offender_previously_known_to_agency`, `offender_prior_mental_illness`, `offender_prior_relationship` | Offenders in felonious killings by category |
+| `weapons` | Weapons used by offenders in felonious killings, by category |
+| `offender_demographic`, `officer_demographic` | Offenders in felonious killings and feloniously killed officers, respectively, by dimension and category |
 | `officer_death_by_time_of_day` | Killing type → literal hour key (including `-1`) → count |
 | `officer_death_by_month` | Killing type → year → month → count, covered months only |
 | `deaths_by_year`, `deaths_by_region` | Killing type → year/region → count; the year window can extend past the requested year and the current year is year-to-date |
@@ -97,9 +100,10 @@ Absent/null sections are omitted. Empty maps, null subgroups/leaves, and zeros r
 
 | Service | Base URL | Used By |
 |:--------|:---------|:--------|
+| BJS national estimates | `https://api.ojp.gov/bjsdataset/v1/` | `fbi_get_nibrs_estimates` |
 | `FbiApiService` | `https://api.usa.gov/crime/fbi/cde` | `fbi_search_agencies`, `fbi_get_crime_estimates`, `fbi_get_hate_crimes`, `fbi_get_arrests`, `fbi_get_nibrs_breakdown`, `fbi_get_leoka`, `fbi_get_police_employees` |
 
-`getPoliceEmployees` serves `fbi_get_police_employees`, and `getCounts` serves the `include_monthly` view of the hate-crime, arrest, and NIBRS tools. The service validates raw response shapes before handlers select data. Legitimate absence becomes `no_data` in the handler; malformed records and HTTP failures remain errors with their own classifications. A 200 body that is not JSON fails once as a serialization error, while an HTML page is retried as the upstream being unavailable. Every request's attempts and backoffs share one 50-second deadline, so a hung upstream fails before an MCP client's default 60-second timeout.
+`getPoliceEmployees` serves `fbi_get_police_employees`, and `getCounts` serves the `include_monthly` view of the hate-crime, arrest, and NIBRS tools. The service validates raw response shapes before handlers select data. Legitimate absence becomes `no_data` in the handler; malformed records and HTTP failures remain errors with their own classifications. A CDE HTTP 400 on a server-built request fails once as `upstream_request_rejected` and keeps the validated arguments intact. A 200 body that is not JSON fails once as a serialization error, while an HTML page is retried as the upstream being unavailable. Every request's attempts and backoffs share one 50-second deadline, so a hung upstream fails before an MCP client's default 60-second timeout.
 
 ---
 
@@ -140,7 +144,7 @@ Legacy agency profile, participation, human trafficking, arson and code-table de
 | `offender` | `age` (11), `sex` (4), `race` (9), `ethnicity` (5) |
 | `offense_details` | `weapons` (22), `related_offenses` (86) |
 
-CDE names the last section `offense`; the output renames it `offense_details` because `offense` echoes the selector. Dimensions are tallied separately and do not sum to one total. An unrecognized state or ORI, CDE's listed `23*` (Not Specified), windows with no NIBRS data, months an agency has not submitted, and an offense with no reported incidents in the window (San Antonio PD, `TXSPD0000`, for Treason `101` in 2023) return every count null, which the tool maps to `no_data`.
+CDE names the last section `offense`; the output renames it `offense_details` because `offense` echoes the selector. Dimensions are tallied separately and do not sum to one total. An unrecognized state or ORI, CDE's listed `23*` (Not Specified), windows with no NIBRS data, months an agency has not submitted, and an offense with no reported incidents in the window (San Antonio PD, `TXSPD0000`, for Treason `101` in 2023) can return every category count null. Those maps alone cannot distinguish the causes.
 
 ---
 
@@ -172,7 +176,7 @@ Call `fbi_get_leoka` with `period="ytd"` and `year`, or `period="monthly"`, `yea
 
 **Selector enums are local.** CDE answers an unknown bias, offense, or NIBRS code (and an unknown state or ORI) with HTTP 200 zeros or nulls, indistinguishable from a real zero, so the tools enumerate the codes locally and reject the rest. Arrest code `23` (Rape - Not Specified) is left out of the arrest enum because CDE returns all zeros for it from 1985 through 2025; NIBRS `23*` (Not Specified) is left out because it returns only nulls. Code `320` (Suspicion) is included. An arrest code counts only its own CDE Offense Breakdown row, so its label follows its place in the category: a code in a multi-code Offense Category carries its Offense Breakdown row name, and a code that is its whole category carries the category name (CDE's "Not Specified" on a lone row would read as a subset).
 
-**All-zero totals succeed with a notice; all-null NIBRS fails.** Hate-crime and arrest zeros can mean either no reports or an unrecognized state or ORI, so the result carries a notice naming the ambiguity. With `include_monthly`, `actuals: null` in the monthly view marks an unrecognized identifier and the notice says so; a recognized identifier gets wording that does not suggest an unknown one, and one with no `participated_population` in any month of the window is told the zeros are not reported counts. NIBRS answers unknown identifiers, months an agency has not submitted, and an offense with no reported incidents in the window with nulls, which the tool maps to `no_data` (a 261-cell all-null table carries nothing); the recovery hint names the causes, identifier first, and at agency scope points to `fbi_get_arrests` with `include_monthly` to see which months the agency submitted.
+**All-zero totals and all-null NIBRS categories need reporting context.** Hate-crime and arrest zeros can mean either no reports or an unrecognized state or ORI, so the result carries a notice naming the ambiguity. With `include_monthly`, `actuals: null` in the monthly view marks an unrecognized identifier and the notice says so; a recognized identifier gets wording that does not suggest an unknown one, and one with no `participated_population` in any month of the window is told the zeros are not reported counts. NIBRS answers unknown identifiers, months an agency has not submitted, and an offense with no reported incidents in the window with nulls, which yield `no_data` unless `include_monthly` establishes positive participated population for every requested month. On that path, the tool preserves both the monthly evidence and unavailable categories. Positive participation does not establish NIBRS submission or zero incidents.
 
 **LEOKA drops fill months rather than nulling them.** CDE zero-fills `officer_death_by_month` beyond what a response covers. A null would read as provider-unavailable, which is a different claim, so uncovered months are omitted and every remaining zero is a reported count.
 
@@ -198,12 +202,12 @@ Call `fbi_get_leoka` with `period="ytd"` and `year`, or `period="monthly"`, `yea
 
 - Registered keys and DEMO_KEY are subject to upstream rate limits.
 - Agency profiles and agency participation metadata are unavailable through this server; `fbi_search_agencies` returns ORI, type, counties, and NIBRS status, and summarized monthly population/coverage fields are retained when supplied.
-- The agency directory covers the 50 states, DC, PR, GU, and VI; AS and MP have none, and CDE reads lowercase or unknown codes as having no directory. Name, county, and type filters run locally over the whole state directory, and the directory has no city or population filters.
+- The agency directory covers the 50 states, DC, PR, GU, and VI; AS and MP have none, and CDE reads lowercase or unknown codes as having no directory. Exact ORI, name, county, and type filters run locally over the whole state directory, and the directory has no city or population filters.
 - Missing scoped actuals are not replaced by national comparison data. Available actuals with absent rates retain nullable rates.
 - Null/empty LEOKA envelopes return `no_data`. Years after the current UTC year fail locally with `year_out_of_range`; a monthly request CDE rejects can still fail with upstream HTTP 400, classified independently of absence.
 - The current-year YTD month cutoff for LEOKA and the year ceiling use the UTC clock, so for the first hours of a UTC month or year CDE may still zero-fill the new month or reject the new year.
 - Hate-crime and arrest zeros cannot distinguish nothing-reported from an unrecognized state or ORI unless `include_monthly` is set; the tools say so in a notice.
-- NIBRS nulls cannot distinguish an unrecognized state or ORI, months an agency has not submitted, and an offense with no reported incidents in the window; all fail `no_data`, and the recovery hint covers them.
+- NIBRS nulls cannot distinguish an unrecognized state or ORI, months an agency has not submitted, and an offense with no reported incidents in the window; the monthly option preserves evidence when positive participation spans the entire window.
 - LEOKA `dod`/`doi` abbreviations are uninterpreted; totals are not combined-fatality or requested-month counts.
 - The API returns aggregates, not incident-level downloads.
 
@@ -268,7 +272,7 @@ Endpoint notes:
 - `/agency/byStateAbbr/{STATE}` returns every agency in the state grouped by county in one response and ignores `county_name` and `data_year`. A lowercase or unrecognized code answers HTTP 200 with a `cde_agencies_query` object whose `counties` is null, which the service maps to no directory.
 - The totals endpoints require `type`; absent, CDE answers HTTP 400 "Invalid 'type'". The tools send `type=totals` explicitly, and `type=counts` for `include_monthly`. CDE rejects windows before the endpoint's first year (hate crime and NIBRS 1991, arrest 1985), years past the current one, and word-slug arrest selectors such as `robbery`.
 - An unknown bias or arrest code, state, or ORI answers HTTP 200 with every count zero; for NIBRS, an unknown offense code, state, or ORI, and an offense with no reported incidents in the window, answer HTTP 200 with every count null.
-- `type=counts` needs `MM-YYYY` bounds (`YYYY-MM` answers HTTP 400). Month keys arrive in `MM-YYYY` string order, so the tools sort them chronologically. A `-1` rate marks a month with no participating population. NIBRS nests its series under `offenses`; hate-crime and arrest put rates and actuals at the top level. An unknown state or ORI gets `actuals: null`, while a recognized agency that reported nothing gets every month null. Agency coverage is null.
+- `type=counts` needs `MM-YYYY` bounds (`YYYY-MM` answers HTTP 400). Month keys arrive in `MM-YYYY` string order, so the tools sort them chronologically. A `-1` rate marks an unavailable rate. NIBRS nests its series under `offenses`; hate-crime and arrest put rates and actuals at the top level. An unknown state or ORI gets `actuals: null`, while a recognized agency that reported nothing gets every month null. Agency coverage is null.
 - `/pe` takes whole years only: `MM-YYYY` bounds answer HTTP 400. It does not serve `/pe/national` or `/pe/state/{STATE}`; both answer HTTP 200 with every value null, as do lowercase identifiers and a year CDE has not published. Coverage (`Percent of Population Coverage`) is sent for state and national scope only.
 - Legacy UCR equivalents served by the CDE paths above: `/agencies` by `/agency/byStateAbbr/`, `/arrests/national` by `/arrest/`, `/hc/count/...` by `/hate-crime/`, and the `/offenders`, `/victims`, `/offenses` NIBRS counts by `/nibrs/`.
 

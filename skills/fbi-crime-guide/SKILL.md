@@ -1,19 +1,19 @@
 ---
 name: fbi-crime-guide
-description: Gates for reporting FBI Crime Data Explorer figures from the fbi_* tools, covering where an agency ORI comes from, an unrecognized state or ORI versus one that reported nothing, null versus zero, which category map holds a headline total, and reporting coverage before comparing years or months. Use before stating a crime count, rate, trend, arrest or hate-crime total, or staffing figure from fbi_get_* results.
+description: Gates for reporting BJS national NIBRS estimates and FBI Crime Data Explorer figures from the fbi_* tools, covering where an agency ORI comes from, an unrecognized state or ORI versus one that reported nothing, null versus zero, which category map holds a headline total, and reporting coverage before comparing years or months. Use before stating a crime count, rate, trend, arrest or hate-crime total, or staffing figure from fbi_get_* results.
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Scope
 
-Aggregate US crime statistics from the FBI Crime Data Explorer (CDE): monthly offense counts and rates, arrest, hate-crime, and NIBRS category totals, and annual police staffing, each for the nation, one state, or one agency, plus national officer-fatality (LEOKA) data. There are no incident-level records, no city or county scope (only the agencies serving them), and no agency profiles or participation records.
+Aggregate US crime statistics from the FBI Crime Data Explorer (CDE): monthly offense counts and rates, arrest, hate-crime, and NIBRS category totals, and annual police staffing, each for the nation, one state, or one agency, plus national officer-fatality (LEOKA) data. BJS also publishes annual weighted national NIBRS estimates for incidents, offenses and victimizations reported to law enforcement. There are no incident-level records, no city or county scope (only the agencies serving them), and no agency profiles or participation records.
 
 ## Identifiers
 
-- **ORI**: the nine-character agency code agency scope takes. Get it only from `fbi_search_agencies`; never build or guess one. The tools check its shape, not whether CDE knows it, and CDE answers an unknown ORI with zeros, nulls, or `no_data` depending on the tool (Gate 1).
+- **ORI**: the nine-character agency code agency scope takes. Find or confirm it with `fbi_search_agencies` in the agency’s state (its exact `ori` filter accepts either case); never build or guess one. The tools check its shape, not whether CDE knows it, and CDE answers an unknown ORI with zeros, nulls, or `no_data` depending on the tool (Gate 1).
 - A place is usually served by several agencies (city police, county sheriff, campus police, state police), each with its own ORI. The state directory has no city filter, so search it by words of the agency's name, then pick the agency deliberately and name it beside every figure.
 - Selector codes differ by tool: `fbi_get_crime_estimates` takes word offenses, `fbi_get_arrests` and `fbi_get_nibrs_breakdown` take separate numeric code sets (Robbery is arrest code `30` but NIBRS code `120`). Each tool lists its codes on the field.
 
@@ -22,7 +22,7 @@ Aggregate US crime statistics from the FBI Crime Data Explorer (CDE): monthly of
 1. **Confirm the identifier before reporting that nothing happened.** Below national scope, CDE answers an unrecognized state or ORI the way it answers "nothing reported."
    - `fbi_get_hate_crimes` and `fbi_get_arrests` return every count as zero with a notice. Report zero only when the notice says CDE recognizes the state or ORI, which it says once `include_monthly` is set, and the monthly rows show reporting: a month whose `participated_population` is null was not reported, so an agency with every month null reported nothing, not zero.
    - `fbi_get_crime_estimates`, `fbi_get_nibrs_breakdown`, and `fbi_get_police_employees` fail with `no_data`. Confirm the ORI with `fbi_search_agencies` (or the state code) before saying the agency reported nothing.
-2. **NIBRS for an agency starts at its NIBRS start date.** Before `fbi_get_nibrs_breakdown` at agency scope, read `is_nibrs` and `nibrs_start_date` from `fbi_search_agencies` and request a window after that date. `no_data` there does not by itself mean no incidents: CDE answers the same for months the agency has not submitted, often the latest ones. Run `fbi_get_arrests` with `include_monthly` for the same agency and window; only when every month has a `participated_population` does `no_data` mean it recorded no incidents of that offense.
+2. **NIBRS for an agency starts at its NIBRS start date.** Before `fbi_get_nibrs_breakdown` at agency scope, read `is_nibrs` and `nibrs_start_date` from `fbi_search_agencies` and request a window after that date. `no_data` there does not by itself mean no incidents: CDE answers the same for months the agency has not submitted, often the latest ones. Request `include_monthly` on the NIBRS tool. If every requested month has positive participated population, the tool returns monthly evidence even when all category counts are null. This can happen before an agency adopts NIBRS. Report the categories as unavailable. Participation alone establishes neither NIBRS submission nor zero incidents.
 3. **Null is unknown, never zero.** A null count (`—` or `Unavailable` in the text) means CDE sent no value: never add it as 0 or report it as "none."
    - In `fbi_get_crime_estimates`, current-year months past CDE's latest data are null.
    - A monthly row whose `participated_population` is null had no reporting agency, so its counts are not reported zeros.
@@ -36,8 +36,8 @@ Aggregate US crime statistics from the FBI Crime Data Explorer (CDE): monthly of
    - NIBRS: the offense count is the monthly `actual_count` from `include_monthly`; the victim and offender maps count victims and offenders, not offenses.
    - Staffing: CDE sends no total. All employees is the four counts added, sworn officers the two officer counts; quote `employees_per_1000` as CDE publishes it.
 8. **Staffing years publish late.** In `fbi_get_police_employees` the latest staffing year is the last row with values, not the current year; `max_data_date` is CDE's latest UCR data month, not the latest staffing year. `population_coverage_percent` is always null at agency scope, where CDE sends none.
-9. **One measure per figure.** `fbi_get_crime_estimates` counts offenses, `fbi_get_arrests` counts arrests, and `fbi_get_nibrs_breakdown` counts NIBRS-reported offenses, victims, and offenders for one offense. They measure different things; name the measure beside each number.
-10. **LEOKA `totals` counts felonious killings only.** For officers killed, read `deaths_by_year` (Felonious and Accidental, `period: "ytd"` only; the current year's entry is year-to-date) or `deaths_by_region`, and add both types for all deaths. `totals` is CDE's raw year-to-date block, returned for monthly requests too: its `total_officers` matches the year's Felonious entry, so it leaves out accidental deaths, and its `dod`/`doi` split has no defined meaning.
+9. **One measure per figure.** `fbi_get_crime_estimates` counts offenses, `fbi_get_arrests` counts arrests, and `fbi_get_nibrs_breakdown` counts NIBRS-reported offenses, victims, and offenders for one offense. Name the measure beside each number. For an annual weighted national estimate, use `fbi_get_nibrs_estimates`. Select incidents, offenses or victimizations first, then compare rows with the same indicator, stratum and published basis. A rate per 100,000 residents, subgroup members or law enforcement staff describes a different population in each case. Quote available confidence bounds and mark suppressed values as suppressed.
+10. **LEOKA `totals` counts felonious killings only.** For officers killed, read `deaths_by_year` (Felonious and Accidental, `period: "ytd"` only; the current year's entry is year-to-date) or `deaths_by_region`, and add both types for all deaths. `totals` is CDE's raw year-to-date block. Its `total_officers` matches the requested year's Felonious entry for `period: "ytd"` and counts felonious deaths through the requested month for `period: "monthly"`. CDE leaves the `dod`/`doi` split undefined. For activity in an accidental death use `officer_activity`. For felonious killings use `officer_circumstances_time_of_attack`. `weapons` counts weapons used by offenders in felonious killings, so summing it cannot give an officer death toll.
 
 ## Workflows
 

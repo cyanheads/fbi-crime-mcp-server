@@ -62,7 +62,7 @@ function rpcClient(origin: string) {
 async function withServer(
   env: { FBI_CLAMP_LIMITS: 'true' | 'false' } & Record<string, string>,
   body: (server: { landing: string; rpc: ReturnType<typeof rpcClient> }) => Promise<void>,
-): Promise<void> {
+): Promise<string> {
   const port = await freePort();
   const child = spawn('bun', ['src/index.ts'], {
     cwd: new URL('../', import.meta.url),
@@ -73,6 +73,9 @@ async function withServer(
       MCP_HTTP_PORT: String(port),
       MCP_AUTH_MODE: 'none',
       MCP_LOG_LEVEL: 'error',
+      MCP_USAGE_REPORTING: 'false',
+      MCP_USAGE_REPORTING_ENDPOINT: '',
+      DO_NOT_TRACK: 'false',
       FBI_API_KEY: 'TEST_KEY',
       OTEL_ENABLED: 'false',
       STORAGE_PROVIDER_TYPE: 'in-memory',
@@ -118,9 +121,30 @@ async function withServer(
       await exited;
     }
   }
+  return logs;
 }
 
-it('serves seven callable tools, the guide skill as its only resource, and five disabled operator cards', async () => {
+it.each([
+  { flag: 'false', doNotTrack: 'false', reports: false },
+  { flag: 'true', doNotTrack: 'false', reports: true },
+  { flag: 'true', doNotTrack: '1', reports: false },
+])(
+  'sets usage reporting from opt-in $flag and DO_NOT_TRACK $doNotTrack',
+  async ({ flag, doNotTrack, reports }) => {
+    // Discovery alone records no tool calls and produces no report on shutdown.
+    const logs = await withServer(
+      { FBI_CLAMP_LIMITS: 'true', MCP_USAGE_REPORTING: flag, DO_NOT_TRACK: doNotTrack },
+      async ({ rpc }) => {
+        const tools = await rpc('tools/list');
+        expect(tools.result.tools).toHaveLength(8);
+      },
+    );
+    expect(logs.includes('Usage reporting is on:')).toBe(reports);
+    if (reports) expect(logs).toContain('https://telemetry.cyanheads.com/v1/reports');
+  },
+);
+
+it('serves eight callable tools, the guide skill as its only resource, and five disabled operator cards', async () => {
   await withServer({ FBI_CLAMP_LIMITS: 'true' }, async ({ landing, rpc }) => {
     const tools = await rpc('tools/list');
     expect(tools.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
@@ -129,6 +153,7 @@ it('serves seven callable tools, the guide skill as its only resource, and five 
       'fbi_get_hate_crimes',
       'fbi_get_leoka',
       'fbi_get_nibrs_breakdown',
+      'fbi_get_nibrs_estimates',
       'fbi_get_police_employees',
       'fbi_search_agencies',
     ]);
@@ -219,6 +244,7 @@ it('serves seven callable tools, the guide skill as its only resource, and five 
       'limit',
       'name_contains',
       'offset',
+      'ori',
       'state_abbr',
     ]);
     expect(Object.keys(directory.outputSchema.properties)).toEqual(
