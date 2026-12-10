@@ -1,6 +1,9 @@
 # Bunfig: Centralized configuration for Bun behavior
 # For more options, see: https://bun.com/docs/runtime/bunfig
 
+[run]
+bun = true
+
 [install]
 auto = "fallback"
 frozenLockfile = false
