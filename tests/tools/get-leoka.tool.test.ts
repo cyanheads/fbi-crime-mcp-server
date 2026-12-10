@@ -4,7 +4,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fbiGetLeoka } from '@/mcp-server/tools/definitions/get-leoka.tool.js';
 
@@ -74,6 +74,46 @@ describe('fbiGetLeoka', () => {
     expect(result.year).toBe(2022);
     expect(result.month).toBe(6);
   });
+
+  it.each(['ytd', 'monthly'] as const)(
+    'preserves the %s breakdown counts and explains the chart groups',
+    async (period) => {
+      const mock = period === 'ytd' ? mockGetLeokaYtd : mockGetLeokaMonthly;
+      mock.mockResolvedValue({
+        ...mockChartData,
+        weapons: { Handguns: 64, Vehicle: 2 },
+        offender_demographic: { offender_sex: { Male: 64, Female: 2 }, offender_status: null },
+        officer_demographic: { officer_sex: { Male: 60, Female: 0 } },
+      });
+      const result = await runToolContract(fbiGetLeoka, {
+        year: 2023,
+        period,
+        ...(period === 'monthly' && { month: 6 }),
+      });
+      expect(result.structuredContent).toMatchObject({
+        weapons: { Handguns: 64, Vehicle: 2 },
+        offender_demographic: { offender_sex: { Male: 64, Female: 2 }, offender_status: null },
+        officer_demographic: { officer_sex: { Male: 60, Female: 0 } },
+      });
+      const body = result.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('\n');
+      expect(body).toContain('| offender_sex | Male | 64 |');
+      expect(body).toContain('| offender_status | — | Unavailable |');
+      expect(body).toContain('| officer_sex | Female | 0 |');
+      expect(body).toContain('Weapons used by offenders in felonious killings');
+      expect(body).toContain(
+        'Activity, incident type, assignment, lighting, and weather describe accidental deaths.',
+      );
+      const fields = fbiGetLeoka.output.shape;
+      expect(fields.weapons.description).toContain(
+        'Weapons used by offenders in felonious killings',
+      );
+      expect(fields.officer_activity.description).toContain('accidental deaths');
+      expect(fields.offender_demographic.description).toContain('offenders in felonious killings');
+      expect(fields.officer_demographic.description).toContain('feloniously killed officers');
+    },
+  );
 
   it('throws month_required when period is monthly but month is missing', async () => {
     const ctx = createMockContext({ errors: fbiGetLeoka.errors });

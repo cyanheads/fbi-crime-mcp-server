@@ -18,6 +18,8 @@ import {
 
 /** First year CDE serves LEOKA data. */
 const FLOOR_YEAR = 2020;
+const CHART_GROUPS =
+  'Activity, incident type, assignment, lighting, and weather describe accidental deaths. Circumstances, attack location, body armor, and officer demographics describe feloniously killed officers. Offender breakdowns describe offenders in felonious killings. Weapons used by offenders in felonious killings can have counts that differ from officer death counts.';
 
 /** Month keys CDE uses in officer_death_by_month, in calendar order. */
 const MONTH_KEYS = [
@@ -151,7 +153,7 @@ function comparisonTable(
 
 export const fbiGetLeoka = tool('fbi_get_leoka', {
   title: 'FBI Get LEOKA',
-  description: `LEOKA officer fatality trends, weapons, activity, circumstances, demographics, geographic regions, and time-of-day/month breakdowns, ${FLOOR_YEAR} through the current year. Period "ytd" requests a year; "monthly" requires month and includes the same month of the comparison year. Both periods return the CDE YTD totals block, separately from month-specific breakdowns. Raw dod/doi totals have unspecified interpretation; classified deaths remain in the trend and region series.`,
+  description: `LEOKA officer fatality trends and breakdowns, ${FLOOR_YEAR} through the current year. ${CHART_GROUPS} Period "ytd" requests a year; "monthly" requires month and includes the same month of the comparison year. Both periods return the CDE YTD totals block, separately from month-specific breakdowns. Raw dod/doi totals have unspecified interpretation.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   errors: [
@@ -211,13 +213,12 @@ export const fbiGetLeoka = tool('fbi_get_leoka', {
     totals: FbiLeokaTotalsSchema.describe(
       'Raw incidents_victim_officer_totals_ytd block, including in monthly responses. Not combined fatalities or requested-month totals.',
     ),
-    /** Weapon type counts for the period. */
     weapons: CountMapSchema.optional().describe(
-      'Count by weapon type (e.g. Handguns, Rifles, Vehicle).',
+      'Weapons used by offenders in felonious killings, by weapon type. Weapon counts can differ from officer death counts.',
     ),
     /** Officer activity at time of incident. */
     officer_activity: CountMapSchema.optional().describe(
-      'Count by what the officer was doing at the time of the incident.',
+      'Officer counts by activity at the time of accidental deaths.',
     ),
     /** Year-over-year death trend. */
     deaths_by_year: NestedCountMapSchema.optional().describe(
@@ -229,36 +230,40 @@ export const fbiGetLeoka = tool('fbi_get_leoka', {
     ),
     /** Lighting conditions at time of incident. */
     lighting_conditions: CountMapSchema.optional().describe(
-      'Count by lighting conditions at time of incident.',
+      'Officer counts by lighting conditions at the time of accidental deaths.',
     ),
     body_armor_worn: CountMapSchema.optional().describe(
-      'Body armor worn category to count; null counts are unavailable.',
+      'Feloniously killed officers by protective body armor category; null counts are unavailable.',
     ),
     location_of_attack: CountMapSchema.optional().describe(
-      'Location of attack category to count; all reported categories are retained.',
+      'Feloniously killed officers by attack location; all reported categories are retained.',
     ),
     offender_previously_known_to_agency: CountMapSchema.optional().describe(
-      'Previously known offender category to count.',
+      'Offenders in felonious killings by whether they were previously known to the agency.',
     ),
     offender_prior_mental_illness: CountMapSchema.optional().describe(
-      'Offender prior mental illness category to count.',
+      'Offenders in felonious killings by known prior mental illness category.',
     ),
     offender_prior_relationship: CountMapSchema.optional().describe(
-      'Offender prior relationship category to count.',
+      'Offenders in felonious killings by prior relationship to the victim officer.',
     ),
     officer_circumstances_time_of_attack: CountMapSchema.optional().describe(
-      'Circumstance at time of attack category to count.',
+      'Feloniously killed officers by circumstance at the time of attack.',
     ),
-    officer_incident_type: CountMapSchema.optional().describe('Officer incident type to count.'),
+    officer_incident_type: CountMapSchema.optional().describe(
+      'Officer counts by incident type for accidental deaths.',
+    ),
     officer_type_of_assignment: CountMapSchema.optional().describe(
-      'Officer assignment type to count.',
+      'Officer counts by assignment at the time of accidental deaths.',
     ),
-    weather_conditions: CountMapSchema.optional().describe('Weather condition to count.'),
+    weather_conditions: CountMapSchema.optional().describe(
+      'Officer counts by weather conditions at the time of accidental deaths.',
+    ),
     offender_demographic: NestedCountMapSchema.optional().describe(
-      'Offender demographic dimension to category to count; null groups and counts are unavailable.',
+      'Counts of offenders in felonious killings by demographic dimension and category; null groups and counts are unavailable.',
     ),
     officer_demographic: NestedCountMapSchema.optional().describe(
-      'Officer demographic dimension to category to count; null groups and counts are unavailable.',
+      'Counts of feloniously killed officers by demographic dimension and category; null groups and counts are unavailable.',
     ),
     officer_death_by_time_of_day: NestedCountMapSchema.optional().describe(
       'Killing type to hour key to count. Hour keys, including -1, are preserved literally.',
@@ -350,6 +355,8 @@ export const fbiGetLeoka = tool('fbi_get_leoka', {
     const lines: string[] = [
       `## FBI LEOKA — ${result.period === 'ytd' ? 'Year-to-Date' : 'Monthly'} (${result.year}${result.month ? `-${String(result.month).padStart(2, '0')}` : ''})`,
       `**Period:** ${result.period}`,
+      '',
+      CHART_GROUPS,
       '',
       '### CDE YTD Totals',
       'Source: incidents_victim_officer_totals_ytd. These are not combined fatality counts or requested-month totals. The upstream dod/doi abbreviations have unspecified interpretation.',
