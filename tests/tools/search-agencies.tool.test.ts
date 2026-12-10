@@ -243,17 +243,6 @@ function serveSummarized(ori: string, fixture: string): void {
   });
 }
 
-/**
- * Route every CDE request, so a request a zero-fetch test forbids is recorded in `http.calls`
- * (createFetchMock rejects unmatched requests without recording them).
- */
-function catchAllRequests(): void {
-  http.route({
-    match: (request) => new URL(request.url).origin === baseUrl,
-    respond: Response.json({}),
-  });
-}
-
 function search(input: Record<string, unknown>, signal?: AbortSignal): Promise<Result> {
   return runToolContract(
     fbiSearchAgencies,
@@ -460,7 +449,6 @@ describe('fbi_search_agencies filters', () => {
   });
 
   it('rejects invalid state codes, agency types, and paging bounds before any fetch', async () => {
-    catchAllRequests();
     for (const input of [
       {},
       { state_abbr: 'TEX' },
@@ -595,6 +583,8 @@ describe('fbi_search_agencies county names', () => {
     expect([...stLouis].sort()).toEqual(['MO0360400', 'MO0950000', 'MO095019E', 'MO0955300']);
     expect(await countyOris('MO', 'St. Louis County')).toEqual(stLouis);
     expect(await countyOris('MO', 'st louis')).toEqual(stLouis);
+    expect(await countyOris('MO', 'stlouis county')).toEqual(stLouis);
+    expect(await countyOris('MO', 'St-Louis')).toEqual(stLouis);
     expect(await countyOris('MO', 'St. Louis City')).toEqual(['MOSPD0000']);
     const laPorte = await countyOris('IN', 'La Porte');
     expect(laPorte).toHaveLength(3);
@@ -614,6 +604,40 @@ describe('fbi_search_agencies county names', () => {
     const princeGeorges = await countyOris('MD', "Prince George's");
     expect(princeGeorges).toHaveLength(2);
     expect(await countyOris('MD', 'Prince Georgeʼs County')).toEqual(princeGeorges);
+  });
+
+  it.each([
+    ['MO', 'Saint Charles County', 'ST CHARLES', 'MO0920000'],
+    ['MO', 'Saint Clair County', 'ST CLAIR', 'MO0930000'],
+    ['MO', 'Saint François County', 'ST FRANCOIS', 'MO0940000'],
+    ['MO', 'Saint-Louis County', 'ST LOUIS', 'MO0950000'],
+    ['MO', 'Saint Louis City', 'ST LOUIS CITY', 'MOSPD0000'],
+    ['MO', 'Sainte Genevieve County', 'STE GENEVIEVE', 'MO0970000'],
+    ['LA', 'Saint John the Baptist Parish', 'ST JOHN THE BAPTIST', 'LA0480000'],
+  ])('matches %s %s and returns the stored county spelling', async (state, alias, stored, ori) => {
+    serveDirectory(state, directoryOf(state, [[ori, 'Example agency', 'County', stored]]));
+    const result = await search({ state_abbr: state, county: alias });
+    expect(page(result)).toMatchObject({ total: 1, agencies: [{ ori, counties: [stored] }] });
+    expect(text(result)).toContain(`| ${ori} | Example agency | County | ${stored} |`);
+  });
+
+  it('normalizes whole Saint and Sainte words on both sides while keeping them distinct', async () => {
+    serveDirectory(
+      'DC',
+      directoryOf('DC', [
+        ['DC0000001', 'First Police', 'City', 'SAINT PIERRE, OTHER'],
+        ['DC0000002', 'Second Police', 'City', 'SAINTE PIERRE'],
+        ['DC0000003', 'Third Police', 'City', 'SAINTLY PIERRE'],
+        ['DC0000004', 'Fourth Police', 'City', 'STEVENS'],
+      ]),
+    );
+    expect(await countyOris('DC', 'St. Pierre')).toEqual(['DC0000001']);
+    expect(await countyOris('DC', 'Ste. Pierre')).toEqual(['DC0000002']);
+    expect(await countyOris('DC', 'Saintly Pierre')).toEqual(['DC0000003']);
+    expect(await countyOris('DC', 'Stly Pierre')).toEqual([]);
+    expect(await countyOris('DC', 'Saintevens')).toEqual([]);
+    expect(await countyOris('DC', 'SaintPierre')).toEqual(['DC0000001']);
+    expect(await countyOris('DC', 'Other')).toEqual(['DC0000001']);
   });
 
   it('matches nothing for Union City or a bare suffix, with a notice on how CDE names counties', async () => {
@@ -765,7 +789,6 @@ describe('fbi_search_agencies limit clamp', () => {
       default: 50,
       description: 'Agencies per page (1–200). Defaults to 50.',
     });
-    catchAllRequests();
     for (const limit of [201, 1e20]) {
       const result = await search({ state_abbr: 'TX', limit });
       expect(result.isError, String(limit)).toBe(true);
@@ -911,6 +934,79 @@ describe('fbi_search_agencies zero matches', () => {
   });
 });
 
+describe('fbi_search_agencies exact ORI filter', () => {
+  beforeEach(() => {
+    serveDirectory(
+      'GU',
+      directoryOf('GU', [['GM0010000', 'Guam Police Department', 'Other', 'NOT SPECIFIED']]),
+    );
+  });
+
+  it('uses the required state code, matches ORI case-insensitively, and intersects filters before paging', async () => {
+    const result = await search({
+      state_abbr: 'gu',
+      ori: 'gm0010000',
+      name_contains: 'police',
+      county: 'not specified',
+      agency_type: 'Other',
+      limit: 201,
+    });
+    const body = page(result);
+    expect(body).toMatchObject({
+      state_abbr: 'GU',
+      total: 1,
+      offset: 0,
+      agencies: [{ ori: 'GM0010000', agency_name: 'Guam Police Department' }],
+    });
+    expect(body).not.toHaveProperty('next_offset');
+    expect(body.notice).toContain('applied limit 200');
+    expect(text(result)).toContain(
+      '| GM0010000 | Guam Police Department | Other | NOT SPECIFIED |',
+    );
+    expect(text(result)).toContain(body.notice);
+    expect(http.calls.map(({ request }) => new URL(request.url).pathname)).toEqual([
+      '/agency/byStateAbbr/GU',
+    ]);
+  });
+
+  it('distinguishes an unknown ORI, an excluded known ORI, a missing directory, and an offset past the match', async () => {
+    serveDirectory('AS', notFoundEnvelope('AS'));
+    for (const [input, total, notice] of [
+      [{ state_abbr: 'GU', ori: 'GM0010001' }, 0, 'does not list ORI GM0010001'],
+      [{ state_abbr: 'GU', ori: 'gm0010000', agency_type: 'City' }, 0, 'ORI GM0010000 is listed'],
+      [{ state_abbr: 'AS', ori: 'GM0010000' }, 0, 'no agency directory for AS'],
+      [{ state_abbr: 'GU', ori: 'GM0010000', offset: 1 }, 1, 'offset 1 is past the end'],
+    ] as const) {
+      const result = await search(input);
+      const empty = page(result);
+      expect(empty).toMatchObject({ total, agencies: [] });
+      expect(empty).not.toHaveProperty('next_offset');
+      expect(empty.notice).toContain(notice);
+      if ('agency_type' in input) expect(empty.notice).toContain('agency_type "City"');
+      expect(text(result)).toContain(empty.notice);
+    }
+  });
+
+  it('rejects malformed ORIs and calls without a state before any fetch', async () => {
+    for (const input of [
+      { ori: 'GM0010000' },
+      { state_abbr: 'GU', ori: 'GM001000' },
+      { state_abbr: 'GU', ori: 'GM00100000' },
+      { state_abbr: 'GU', ori: 'GM001000_' },
+      { state_abbr: 'GU', ori: 'ĠM0010000' },
+      { state_abbr: 'GU', ori: ' GM0010000' },
+    ]) {
+      const result = await search(input);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+      });
+      expect(text(result)).toContain('state_abbr' in input ? 'ori' : 'state_abbr');
+    }
+    expect(http.calls).toHaveLength(0);
+  });
+});
+
 /** Least thread CPU, in microseconds, over three single DC searches with `field` set to `value`. */
 async function leastCpuMicros(field: 'county' | 'name_contains', value: string): Promise<number> {
   let least = Number.POSITIVE_INFINITY;
@@ -929,40 +1025,38 @@ async function leastCpuMicros(field: 'county' | 'name_contains', value: string):
  * quadratic fails fast. The 5k baseline is re-timed beside each size; growth is measured
  * against the slowest baseline, so one baseline on a faster core cannot fail linear work.
  */
-async function expectLinearCpu(
+function checkLinearCpu(
   field: 'county' | 'name_contains',
   shapes: [string, (size: number) => string][],
-): Promise<void> {
-  serveDirectory('DC', dcDirectory);
+): void {
   for (const [label, shape] of shapes) {
-    const baselines: number[] = [];
-    for (let size = 5000; size <= 320_000; size *= 2) {
-      baselines.push(await leastCpuMicros(field, shape(5000)));
-      const micros = await leastCpuMicros(field, shape(size));
-      expect(micros, `${label}, ${size} characters`).toBeLessThan(2_000_000);
-      expect(micros / Math.max(...baselines, 1), `${label}, growth to ${size}`).toBeLessThan(256);
-    }
+    it(`stays linear in thread CPU from 5k to 320k characters: ${label}`, async () => {
+      serveDirectory('DC', dcDirectory);
+      const baselines: number[] = [];
+      for (let size = 5000; size <= 320_000; size *= 2) {
+        baselines.push(await leastCpuMicros(field, shape(5000)));
+        const micros = await leastCpuMicros(field, shape(size));
+        expect(micros, `${label}, ${size} characters`).toBeLessThan(2_000_000);
+        expect(micros / Math.max(...baselines, 1), `${label}, growth to ${size}`).toBeLessThan(256);
+      }
+    });
   }
 }
 
 describe('name_contains tokenization timing', () => {
-  it('stays linear in thread CPU from 5k to 320k characters', async () => {
-    await expectLinearCpu('name_contains', [
-      ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
-      ['line breaks throughout', (size) => `${'  \r\n'.repeat(size / 4)}y`],
-    ]);
-  });
+  checkLinearCpu('name_contains', [
+    ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
+    ['line breaks throughout', (size) => `${'  \r\n'.repeat(size / 4)}y`],
+  ]);
 });
 
 describe('county name matching timing', () => {
-  it('stays linear in thread CPU from 5k to 320k characters', async () => {
-    await expectLinearCpu('county', [
-      ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
-      ['line breaks throughout', (size) => `y${'  \r\n'.repeat(size / 4)}y`],
-      ['repeated suffix words', (size) => `${'city and '.repeat(Math.ceil(size / 9))}borough`],
-      ['one long digit run', (size) => '1'.repeat(size)],
-    ]);
-  });
+  checkLinearCpu('county', [
+    ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
+    ['line breaks throughout', (size) => `y${'  \r\n'.repeat(size / 4)}y`],
+    ['repeated suffix words', (size) => `${'city and '.repeat(Math.ceil(size / 9))}borough`],
+    ['one long digit run', (size) => '1'.repeat(size)],
+  ]);
 });
 
 describe('directory ORIs chain into the agency-scope tools', () => {

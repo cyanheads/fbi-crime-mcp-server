@@ -1,6 +1,6 @@
 /**
  * @fileoverview FBI agency search over the CDE state agency directory.
- * Fetches one state's full directory, filters it locally by name words, county, and
+ * Fetches one state's full directory, filters it locally by ORI, name words, county, and
  * agency type, sorts by name then ORI, and returns one page — the ORI discovery step
  * for agency scope in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests,
  * fbi_get_nibrs_breakdown, and fbi_get_police_employees.
@@ -83,14 +83,34 @@ function byNameThenOri(a: Agency, b: Agency): number {
 /**
  * A county name as its lowercase letters and digits, accents dropped, so the spellings other
  * sources use meet CDE's: `St. Louis` and `ST LOUIS` both become `stlouis`. Modifier letters go
- * too, since the ʻokina (`Kauaʻi`) and U+02BC are apostrophes Unicode files as letters. No two
- * county names in one CDE state directory share a key.
+ * too, since the ʻokina (`Kauaʻi`) and U+02BC are apostrophes Unicode files as letters.
  */
 function countyKey(name: string): string {
   return name
     .toLowerCase()
     .normalize('NFD')
     .replace(/[^\p{L}\p{N}]|\p{Lm}/gu, '');
+}
+
+/** Fold the whole words Saint and Sainte, keeping the two abbreviations distinct. */
+function saintCountyKey(name: string): string {
+  const abbreviations = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/\p{Lm}/gu, ' ')
+    .replace(/(?<![\p{L}\p{N}])saint(e)?(?![\p{L}\p{N}])/gu, 'st$1');
+  return countyKey(abbreviations);
+}
+
+/**
+ * Keep the compact key alongside the aliases: a compact input can still match
+ * the originally spelled county, even though it has no separate word to abbreviate.
+ */
+function matchesCounty(name: string): (county: string) => boolean {
+  const exact = countyKey(name);
+  const saint = saintCountyKey(name);
+  return (county) => countyKey(county) === exact || saintCountyKey(county) === saint;
 }
 
 /** County-type suffixes CDE never stores, as county-key words, longest first. City is not one. */
@@ -104,22 +124,34 @@ const COUNTY_SUFFIXES = [
 ];
 
 /**
- * The county filter's key: the name as given when it equals a county in the state's directory,
- * otherwise the name without one trailing county-type suffix (`Bexar County` → `bexar`). The
+ * Match the name as given when it equals a county in the state's directory,
+ * otherwise match the name without one trailing county-type suffix (`Bexar County` → `Bexar`). The
  * retry follows the whole directory, not the other filters, so a stored `X COUNTY` is never read
  * as `X`, and City stays, since CDE keeps it on independent cities (`FAIRFAX CITY`).
  */
-function countyFilterKey(county: string, directory: readonly Agency[]): string {
-  const words = county.split(/\s+/).map(countyKey).filter(Boolean);
-  const asGiven = words.join('');
-  if (directory.some((agency) => agency.counties.some((c) => countyKey(c) === asGiven)))
-    return asGiven;
+function countyFilterMatch(
+  county: string,
+  directory: readonly Agency[],
+): (county: string) => boolean {
+  const asGiven = matchesCounty(county);
+  if (directory.some((agency) => agency.counties.some(asGiven))) return asGiven;
+  const words = county
+    .split(/\s+/)
+    .map((text) => ({ text, key: countyKey(text) }))
+    .filter(({ key }) => key);
   const suffix = COUNTY_SUFFIXES.find(
     (suffixWords) =>
       words.length > suffixWords.length &&
-      suffixWords.every((word, i) => words[words.length - suffixWords.length + i] === word),
+      suffixWords.every((word, i) => words[words.length - suffixWords.length + i]?.key === word),
   );
-  return suffix ? words.slice(0, -suffix.length).join('') : asGiven;
+  return suffix
+    ? matchesCounty(
+        words
+          .slice(0, -suffix.length)
+          .map(({ text }) => text)
+          .join(' '),
+      )
+    : asGiven;
 }
 
 /** CDE-authored text in a table cell: escape inline markdown and flatten line breaks. */
@@ -130,7 +162,7 @@ function cell(value: string): string {
 export const fbiSearchAgencies = tool('fbi_search_agencies', {
   title: 'FBI Search Agencies',
   description:
-    "Find law enforcement agencies in one state and their nine-character ORI codes, the identifier agency scope needs in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, and fbi_get_police_employees. Fetches the state's full FBI CDE agency directory, filters it by words in the agency name, county, and agency type, sorts by agency name then ORI, and returns one page with the total match count and next_offset for the following page. Each agency carries its type, counties, and NIBRS reporting status. A code CDE has no directory for (AS, MP, or an unrecognized code) returns zero agencies with a notice.",
+    "Find law enforcement agencies in one state and their nine-character ORI codes, the identifier agency scope needs in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, and fbi_get_police_employees. Fetches the state's full FBI CDE agency directory, filters it by exact ORI, words in the agency name, county, and agency type, sorts by agency name then ORI, and returns one page with the total match count and next_offset for the following page. Each agency carries its type, counties, and NIBRS reporting status. A code CDE has no directory for (AS, MP, or an unrecognized code) returns zero agencies with a notice.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -139,11 +171,19 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
       .length(2)
       .regex(/^[A-Za-z]{2}$/, 'Use two ASCII letters for state_abbr.')
       .describe('Two ASCII-letter state abbreviation (e.g. TX, DC, PR); case-insensitive.'),
+    ori: z
+      .string()
+      .length(9)
+      .regex(/^[A-Za-z0-9]{9}$/, 'Use nine ASCII letters or digits for ori.')
+      .optional()
+      .describe(
+        'Exact ORI, nine ASCII letters or digits, case-insensitive. Supply state_abbr separately (e.g. GU for GM0010000).',
+      ),
     name_contains: blankOrSpaceAsUnset(z.string().optional()).describe(
       'Words or word fragments that must all appear in the agency name, in any order, case-insensitively (e.g. "san antonio police").',
     ),
     county: blankOrSpaceAsUnset(z.string().optional()).describe(
-      "County name, e.g. Bexar or Bexar County. CDE lists county names without a County, Parish, or Borough suffix and keeps CITY on independent cities (FAIRFAX CITY beside FAIRFAX), so a name equal to none of the state's counties is retried without a trailing County, Parish, Borough, Census Area, Municipality, or City and Borough. Case, accents, spaces, periods, apostrophes, and hyphens are ignored (St. Louis matches ST LOUIS). Matches an agency when it equals any of the agency's counties, so an agency serving several counties matches each of them.",
+      "County name, e.g. Bexar or Bexar County. CDE lists county names without a County, Parish, or Borough suffix and keeps CITY on independent cities (FAIRFAX CITY beside FAIRFAX), so a name equal to none of the state's counties is retried without a trailing County, Parish, Borough, Census Area, Municipality, or City and Borough. Case, accents, spaces, periods, apostrophes, and hyphens are ignored. The whole words Saint and Sainte match St. and Ste. respectively. Matches an agency when it equals any of the agency's counties, so an agency serving several counties matches each of them.",
     ),
     agency_type: blankOrSpaceAsUnset(z.enum(AGENCY_TYPES).optional()).describe(
       'Agency type: City, County, Other State Agency, Other, State Police, University or College, or Tribal.',
@@ -250,6 +290,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
 
   async handler(input, ctx) {
     const stateAbbr = input.state_abbr.toUpperCase();
+    const ori = input.ori?.toUpperCase();
     const nameTokens = [...new Set((input.name_contains ?? '').toLowerCase().split(/\s+/))].filter(
       Boolean,
     );
@@ -262,6 +303,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
         : undefined;
     ctx.log.info('fbi_search_agencies', {
       state_abbr: stateAbbr,
+      ori_filter: ori !== undefined,
       name_tokens: nameTokens.length,
       county: countyFilter !== undefined,
       agency_type: input.agency_type,
@@ -275,13 +317,15 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
 
     const directory = await getFbiApiService().getAgencyDirectory(stateAbbr, ctx);
     const listed = (directory ?? []).map(toAgency);
-    const county = countyFilter === undefined ? undefined : countyFilterKey(countyFilter, listed);
-    const matches = listed
+    const countyMatches =
+      countyFilter === undefined ? undefined : countyFilterMatch(countyFilter, listed);
+    const oriMatches =
+      ori === undefined ? listed : listed.filter((agency) => agency.ori.toUpperCase() === ori);
+    const matches = oriMatches
       .filter((agency) => {
         if (input.agency_type !== undefined && agency.agency_type !== input.agency_type)
           return false;
-        if (county !== undefined && !agency.counties.some((c) => countyKey(c) === county))
-          return false;
+        if (countyMatches !== undefined && !agency.counties.some(countyMatches)) return false;
         const name = agency.agency_name.toLowerCase();
         return nameTokens.every((token) => name.includes(token));
       })
@@ -297,6 +341,8 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
     let pageNotice: string | undefined;
     if (directory === null) {
       pageNotice = `CDE returned no agency directory for ${stateAbbr}; it serves none for AS, MP, or codes it does not recognize. Retry with a state, DC, PR, GU, or VI code.`;
+    } else if (ori !== undefined && oriMatches.length === 0) {
+      pageNotice = `The ${stateAbbr} agency directory does not list ORI ${ori}. Verify state_abbr and ori, or search without ori by agency name or county.`;
     } else if (total === 0) {
       const filters = [
         nameTokens.length > 0 && `name_contains "${nameTokens.join(' ')}"`,
@@ -309,9 +355,11 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
           "county must equal one of the agency's county names, which CDE lists without a County, Parish, or Borough suffix and with CITY kept on independent cities (FAIRFAX CITY beside FAIRFAX)",
       ].filter(Boolean);
       pageNotice =
-        filters.length > 0
-          ? `No ${stateAbbr} agencies matched ${filters.join(', ')} among the ${directory.length} in its directory. Drop or relax a filter${hints.length > 0 ? `: ${hints.join('; ')}` : ''}.`
-          : `CDE's ${stateAbbr} directory lists no agencies.`;
+        ori !== undefined
+          ? `ORI ${ori} is listed in the ${stateAbbr} agency directory. The agency did not match ${filters.join(', ')}. Drop or relax the other filters.`
+          : filters.length > 0
+            ? `No ${stateAbbr} agencies matched ${filters.join(', ')} among the ${directory.length} in its directory. Drop or relax a filter${hints.length > 0 ? `: ${hints.join('; ')}` : ''}.`
+            : `CDE's ${stateAbbr} directory lists no agencies.`;
     } else if (agencies.length === 0) {
       pageNotice = `offset ${input.offset} is past the end of the ${total} matching ${stateAbbr} agencies. Retry with an offset below ${total}, or 0 for the first page.`;
     }
