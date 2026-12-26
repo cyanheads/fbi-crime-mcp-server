@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-12-26
+
+Find the exact labels and years available under a set of BJS filters. Blank optional form fields now behave like omitted fields.
+
 ## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-10
 
 Adds weighted national NIBRS estimates from six BJS datasets, exact agency ORI lookup, and fixes for FBI CDE monthly coverage, missing rates, and officer-fatality breakdowns.
