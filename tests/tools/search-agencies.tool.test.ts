@@ -24,6 +24,7 @@ import {
   setLimitClamping,
 } from '@/mcp-server/tools/definitions/search-agencies.tool.js';
 import { getFbiApiService, initFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
+import { FbiDirectoryAgencySchema } from '@/services/fbi-api/types.js';
 
 /** Records the limit-clamp counter's increments; every other utils export is the framework's own. */
 const clampCounter = vi.hoisted(() => ({ add: vi.fn() }));
@@ -442,10 +443,26 @@ describe('fbi_search_agencies filters', () => {
     for (const blanks of [
       { name_contains: '', county: '', agency_type: '' },
       { name_contains: '   ', county: '  ' },
+      { name_contains: '', county: '', agency_type: '', ori: '' },
+      { name_contains: ' ', county: '\t', agency_type: '', ori: ' \n ' },
     ]) {
-      const result = page(await search({ state_abbr: 'TX', ...blanks }));
+      const response = await search({ state_abbr: 'TX', ...blanks });
+      const result = page(response);
       expect(result.total).toBe(1763);
+      expect(text(response)).toContain('**Total matches:** 1763');
     }
+  });
+
+  it('uses the remaining filters when a form leaves ori blank', async () => {
+    serveDirectory('TX', txDirectory);
+    const result = await search({
+      state_abbr: 'TX',
+      ori: '  ',
+      county: 'Bexar County',
+      name_contains: 'san antonio police',
+    });
+    expect(page(result).agencies.map((agency) => agency.ori)).toEqual(['TXSPD0000']);
+    expect(text(result)).toContain('TXSPD0000');
   });
 
   it('rejects invalid state codes, agency types, and paging bounds before any fetch', async () => {
@@ -484,53 +501,31 @@ describe('fbi_search_agencies county names', () => {
     return body.agencies.map((a) => a.ori);
   }
 
-  /**
-   * 0.4.1 matched a county name by lowercase equality; the county filter now compares keys that
-   * also drop spaces, punctuation, and accents. Every TX name is uppercase words, so its key departs
-   * from 0.4.1's comparison only by dropping spaces. The checked set keeps every name where that
-   * could change a result (a name with a space, a name whose letters contain or sit inside
-   * another's) and every county of an agency listing several, which must match each of them. The
-   * rest are single words that compare exactly as 0.4.1 compared them, so every tenth stands in for
-   * them. The full replay of all 54 CDE directories ran outside the suite.
-   */
-  it('matches TX county names to exactly the agencies that list them', async () => {
-    serveDirectory('TX', txDirectory);
-    // The directory-fetch tests cover the parse; parse it once here and serve it to every call.
-    const service = getFbiApiService();
-    const parsed = await service.getAgencyDirectory('TX', createMockContext());
-    vi.spyOn(service, 'getAgencyDirectory').mockResolvedValue(parsed);
-    const records = Object.values(
-      txDirectory as Record<string, { ori: string; counties: string }[]>,
-    ).flat();
-    const countiesOf = (record: { counties: string }) =>
-      record.counties.split(',').map((county) => county.trim());
-    const all = [...new Set(records.flatMap(countiesOf))].sort();
-    expect(all.length).toBeGreaterThan(250);
-    expect(all.filter((name) => !/^[A-Z]+( [A-Z]+)*$/.test(name))).toEqual([]);
-    const letters = (name: string) => name.replaceAll(' ', '');
-    const nested = (name: string) =>
-      all.some(
-        (other) =>
-          other !== name &&
-          (letters(other).includes(letters(name)) || letters(name).includes(letters(other))),
-      );
-    const shared = new Set(
-      records
-        .map(countiesOf)
-        .filter((list) => list.length > 1)
-        .flat(),
-    );
-    const kept = all.filter((name) => name.includes(' ') || nested(name) || shared.has(name));
-    const rest = all.filter((name) => !kept.includes(name));
-    const names = [...kept, ...rest.filter((_, i) => i % 10 === 0)];
-    for (const name of names) {
-      const listing = records.filter((r) => countiesOf(r).includes(name)).map((r) => r.ori);
-      const found = page(
-        await search({ state_abbr: 'TX', county: name.toLowerCase(), limit: 200 }),
-      );
-      expect(found.agencies.map((a) => a.ori).sort(), name).toEqual(listing.sort());
+  // Derive the expected ORIs from the directory's literal names, independently of search normalization.
+  const records = Object.values(
+    z.record(z.string(), z.array(FbiDirectoryAgencySchema)).parse(txDirectory),
+  ).flat();
+  const countyIndex = new Map<string, string[]>();
+  for (const { counties, ori } of records) {
+    for (const name of counties.split(',').map((county) => county.trim())) {
+      const listing = countyIndex.get(name) ?? [];
+      listing.push(ori);
+      countyIndex.set(name, listing);
     }
+  }
+  it('covers the TX directory’s county names', () => {
+    expect(countyIndex.size).toBeGreaterThan(250);
+    expect([...countyIndex.keys()].filter((name) => !/^[A-Z]+( [A-Z]+)*$/.test(name))).toEqual([]);
   });
+
+  it.each([...countyIndex])(
+    'matches TX county %s to exactly the agencies that list it',
+    async (name, listing) => {
+      vi.spyOn(getFbiApiService(), 'getAgencyDirectory').mockResolvedValue(records);
+      const found = await countyOris('TX', name.toLowerCase());
+      expect(found.sort()).toEqual(listing.toSorted());
+    },
+  );
 
   it('retries a name given with a county-type suffix without it', async () => {
     serveDirectory('TX', txDirectory);
@@ -935,6 +930,14 @@ describe('fbi_search_agencies zero matches', () => {
 });
 
 describe('fbi_search_agencies exact ORI filter', () => {
+  it('does not strip padding from a nonblank ORI', async () => {
+    const result = await search({ state_abbr: 'TX', ori: ' TXSPD0000 ' });
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams },
+    });
+    expect(http.calls).toHaveLength(0);
+  });
+
   beforeEach(() => {
     serveDirectory(
       'GU',

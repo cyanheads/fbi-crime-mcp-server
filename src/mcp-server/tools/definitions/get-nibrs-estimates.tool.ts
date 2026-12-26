@@ -5,11 +5,18 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { bjsDataset, bjsEstimateType, queryBjsEstimates } from '@/services/bjs/bjs-service.js';
+import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
+import {
+  bjsDataset,
+  bjsEstimateType,
+  bjsValueField,
+  bjsYear,
+  queryBjsEstimates,
+} from '@/services/bjs/bjs-service.js';
 
 const MAX_LIMIT = 200;
 const SOURCE = 'BJS NIBRS National Estimates';
-const optionalLabel = z.string().trim().min(1).optional();
+const optionalLabel = blankAsUnset(z.string().trim().min(1).optional());
 
 const estimate = z.object({
   indicator: z.string().describe('BJS indicator, which may name a combined offense category.'),
@@ -72,7 +79,7 @@ const estimate = z.object({
 export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
   title: 'BJS NIBRS National Estimates',
   description:
-    'Query current BJS tables for weighted annual national NIBRS estimates of crime reported to law enforcement. Choose a violent or property incident or offense table, or a victimization table. Estimate type filters independently of table name. Returns published standard errors, confidence bounds, suppression flags, and percentage or rate denominators when available. These estimates account for missing reports and differ from FBI CDE counts returned by fbi_get_nibrs_breakdown. Use the BJS codebook at https://bjs.ojp.gov/document/nibrs-codebook-supplementary-documentation.pdf for exact indicator and domain labels. Omit optional filters to see what the selected table publishes.',
+    'Query current BJS tables for weighted annual national NIBRS estimates of crime reported to law enforcement. Choose a violent or property incident or offense table, or a victimization table. Estimate type filters independently of table name. Returns published standard errors, confidence bounds, suppression flags, and percentage or rate denominators when available. These estimates account for missing reports and differ from FBI CDE counts returned by fbi_get_nibrs_breakdown. Use list_values to discover exact labels for the selected year and filters. See the BJS codebook at https://bjs.ojp.gov/document/nibrs-codebook-supplementary-documentation.pdf for definitions.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   errors: [
     {
@@ -86,7 +93,7 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
     {
       reason: 'bjs_invalid_response',
       code: JsonRpcErrorCode.SerializationError,
-      when: 'BJS returns malformed JSON or a payload that does not match its estimate rows.',
+      when: 'BJS returns malformed JSON or a payload that does not match the requested estimates or filter values.',
       recovery:
         'Check the selected table at the BJS National Estimates API and report persistent response errors.',
       retryable: false,
@@ -97,18 +104,18 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
     dataset: bjsDataset.describe(
       'Current BJS table. victimization_counts is the Counts and Percentages table. Either victimization table can contain multiple estimate types.',
     ),
+    list_values: blankAsUnset(bjsValueField.optional()).describe(
+      'List distinct values of one field in ascending order instead of fetching estimates. All supplied filters apply, including one on that field. Omit to fetch estimates.',
+    ),
     indicator: optionalLabel.describe(
       'Exact BJS indicator label, such as Robbery or Burglary/B&E.',
     ),
-    year: z
-      .int()
-      .min(1000)
-      .max(9999)
+    year: bjsYear
       .optional()
       .describe('Four-digit estimate year. Omit for all published years in the current table.'),
-    estimate_type: bjsEstimateType
-      .optional()
-      .describe('Exact estimate type within the selected table. Omit for all types it publishes.'),
+    estimate_type: blankAsUnset(bjsEstimateType.optional()).describe(
+      'Exact estimate type within the selected table. Omit for all types it publishes.',
+    ),
     domain: optionalLabel.describe(
       'Exact BJS top-level breakdown, such as Weapon involved or Race-specific victimization rate.',
     ),
@@ -116,7 +123,7 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       'Exact value within a breakdown, such as Firearms or Black.',
     ),
     stratum: optionalLabel.describe(
-      'Exact geographic or demographic label, such as National or Race:Black National. Omit to include every stratum.',
+      'Exact geographic or demographic label, such as National. Labels can change by year. Omit to include every stratum.',
     ),
     limit: z
       .int()
@@ -129,22 +136,40 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       .max(Number.MAX_SAFE_INTEGER - MAX_LIMIT)
       .default(0)
       .describe(
-        'Zero-based position among matching rows. Start at 0 or use next_offset with the same filters.',
+        'Zero-based position among matching estimates or distinct values. Start at 0 or use next_offset with the same filters and list_values selection.',
       ),
   }),
   output: z.object({
     source: z.literal(SOURCE).describe('Source of the weighted estimates.'),
     dataset: bjsDataset.describe('Current BJS table queried.'),
     limit: z.number().int().describe('Applied page size.'),
-    offset: z.number().int().describe('Zero-based offset applied to the matching rows.'),
+    offset: z
+      .number()
+      .int()
+      .describe('Zero-based offset among matching estimates or distinct values.'),
     next_offset: z
       .number()
       .int()
       .optional()
-      .describe('Offset of the next page with these filters, present only if more rows match.'),
+      .describe('Offset of the next page, present only if more estimates or values match.'),
+    list_values: bjsValueField
+      .optional()
+      .describe('Field selected for discovery, present only when listing values.'),
+    values: z
+      .array(
+        z
+          .union([z.string().describe('Exact BJS label.'), z.int().describe('Estimate year.')])
+          .describe('One published filter value.'),
+      )
+      .optional()
+      .describe(
+        'Distinct filter values in discovery mode. Years are integers and labels are exact strings. Missing domain values are excluded.',
+      ),
     estimates: z
       .array(estimate.describe('One estimate for a year, indicator, stratum, and breakdown.'))
-      .describe('Matching published estimate rows, including suppressed rows.'),
+      .describe(
+        'Matching published estimate rows, including suppressed rows. Empty when listing values.',
+      ),
   }),
   enrichment: {
     notice: z.string().optional().describe('Explains an empty page or a clamped page size.'),
@@ -155,10 +180,15 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
     const notices = [];
     if (input.limit > limit)
       notices.push(`Requested limit ${input.limit} was reduced to ${limit}.`);
-    if (page.estimates.length === 0)
+    if ('values' in page && page.values.length === 0) {
+      notices.push(
+        `BJS returned no ${page.list_values} values at this offset. Check the filters or start at offset 0.`,
+      );
+    } else if (!('values' in page) && page.estimates.length === 0) {
       notices.push(
         'BJS returned no matching estimates at this offset. Check the exact labels or start at offset 0.',
       );
+    }
     if (notices.length) ctx.enrich.notice(notices.join(' '));
     return {
       source: SOURCE,

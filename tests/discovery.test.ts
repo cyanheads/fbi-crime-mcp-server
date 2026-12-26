@@ -6,8 +6,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
-import { expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 const disabledNames = [
   'fbi_get_agency',
@@ -36,6 +35,7 @@ function rpcClient(origin: string) {
   return async (method: string, params?: Record<string, unknown>) => {
     const response = await fetch(`${origin}/mcp`, {
       method: 'POST',
+      signal: AbortSignal.timeout(5000),
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
@@ -55,92 +55,116 @@ function rpcClient(origin: string) {
 }
 
 /**
- * Runs `body` against the server started from source over loopback HTTP, after its landing page
- * answers and a session is initialized, then stops it. FBI_CLAMP_LIMITS is always passed, so a
+ * Start the real entry point over loopback HTTP. FBI_CLAMP_LIMITS is always passed, so a
  * developer's `.env` (which Bun loads without overriding the environment) cannot change it.
  */
-async function withServer(
-  env: { FBI_CLAMP_LIMITS: 'true' | 'false' } & Record<string, string>,
-  body: (server: { landing: string; rpc: ReturnType<typeof rpcClient> }) => Promise<void>,
-): Promise<string> {
+async function startServer(env: { FBI_CLAMP_LIMITS: 'true' | 'false' } & Record<string, string>) {
   const port = await freePort();
-  const child = spawn('bun', ['src/index.ts'], {
-    cwd: new URL('../', import.meta.url),
-    env: {
-      ...process.env,
-      MCP_TRANSPORT_TYPE: 'http',
-      MCP_HTTP_HOST: '127.0.0.1',
-      MCP_HTTP_PORT: String(port),
-      MCP_AUTH_MODE: 'none',
-      MCP_LOG_LEVEL: 'error',
-      MCP_USAGE_REPORTING: 'false',
-      MCP_USAGE_REPORTING_ENDPOINT: '',
-      DO_NOT_TRACK: 'false',
-      FBI_API_KEY: 'TEST_KEY',
-      OTEL_ENABLED: 'false',
-      STORAGE_PROVIDER_TYPE: 'in-memory',
-      ...env,
+  // The entry point awaits createApp, so the import resolves only after HTTP has bound.
+  const child = spawn(
+    'bun',
+    ['-e', "await import('./src/index.ts'); process.stdout.write('HTTP_READY\\n');"],
+    {
+      cwd: new URL('../', import.meta.url),
+      env: {
+        ...process.env,
+        MCP_TRANSPORT_TYPE: 'http',
+        MCP_HTTP_HOST: '127.0.0.1',
+        MCP_HTTP_PORT: String(port),
+        MCP_AUTH_MODE: 'none',
+        MCP_LOG_LEVEL: 'error',
+        MCP_USAGE_REPORTING: 'false',
+        MCP_USAGE_REPORTING_ENDPOINT: '',
+        DO_NOT_TRACK: 'false',
+        FBI_API_KEY: 'TEST_KEY',
+        OTEL_ENABLED: 'false',
+        STORAGE_PROVIDER_TYPE: 'in-memory',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 20_000,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  );
   let logs = '';
-  child.stdout.on('data', (chunk) => {
-    logs += String(chunk);
+  const ready = new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', () => reject(new Error(`Server exited before startup: ${logs}`)));
+    child.stdout.on('data', (chunk) => {
+      logs += String(chunk);
+      if (logs.includes('HTTP_READY')) resolve();
+    });
   });
   child.stderr.on('data', (chunk) => {
     logs += String(chunk);
   });
   const origin = `http://127.0.0.1:${port}`;
-  try {
-    let landing = '';
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if (child.exitCode !== null) throw new Error(`Server exited: ${logs}`);
-      try {
-        const response = await fetch(origin);
-        if (response.ok) {
-          landing = await response.text();
-          break;
-        }
-      } catch {
-        /* Server is still starting. */
-      }
-      await delay(25);
-    }
-    expect(landing, logs).not.toBe('');
-    const rpc = rpcClient(origin);
-    await rpc('initialize', {
-      protocolVersion: '2025-11-25',
-      capabilities: {},
-      clientInfo: { name: 'discovery-test', version: '1' },
-    });
-    await body({ landing, rpc });
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, 'exit');
+  async function stop() {
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, 'close');
       child.kill('SIGTERM');
-      await exited;
+      await closed;
     }
   }
-  return logs;
+  try {
+    await ready;
+    return { origin, stop, logs: () => logs };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
-it.each([
+async function discover({ origin, logs }: Awaited<ReturnType<typeof startServer>>) {
+  const response = await fetch(origin, { signal: AbortSignal.timeout(5000) });
+  expect(response.ok, logs()).toBe(true);
+  const landing = await response.text();
+  expect(landing, logs()).not.toBe('');
+  const rpc = rpcClient(origin);
+  await rpc('initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'discovery-test', version: '1' },
+  });
+  return { landing, rpc };
+}
+
+async function withServer(
+  env: Parameters<typeof startServer>[0],
+  body: (server: Awaited<ReturnType<typeof discover>>) => Promise<void>,
+) {
+  const server = await startServer(env);
+  try {
+    await body(await discover(server));
+  } finally {
+    await server.stop();
+  }
+}
+
+describe.each([
   { flag: 'false', doNotTrack: 'false', reports: false },
   { flag: 'true', doNotTrack: 'false', reports: true },
   { flag: 'true', doNotTrack: '1', reports: false },
 ])(
   'sets usage reporting from opt-in $flag and DO_NOT_TRACK $doNotTrack',
-  async ({ flag, doNotTrack, reports }) => {
-    // Discovery alone records no tool calls and produces no report on shutdown.
-    const logs = await withServer(
-      { FBI_CLAMP_LIMITS: 'true', MCP_USAGE_REPORTING: flag, DO_NOT_TRACK: doNotTrack },
-      async ({ rpc }) => {
-        const tools = await rpc('tools/list');
-        expect(tools.result.tools).toHaveLength(8);
-      },
-    );
-    expect(logs.includes('Usage reporting is on:')).toBe(reports);
-    if (reports) expect(logs).toContain('https://telemetry.cyanheads.com/v1/reports');
+  ({ flag, doNotTrack, reports }) => {
+    let server: Awaited<ReturnType<typeof startServer>>;
+    beforeAll(async () => {
+      server = await startServer({
+        FBI_CLAMP_LIMITS: 'true',
+        MCP_USAGE_REPORTING: flag,
+        DO_NOT_TRACK: doNotTrack,
+      });
+      return server.stop;
+    });
+    it('discovers all tools and announces reporting only when enabled', async () => {
+      // Discovery alone records no tool calls and produces no report on shutdown.
+      const { rpc } = await discover(server);
+      const tools = await rpc('tools/list');
+      expect(tools.result.tools).toHaveLength(8);
+      const logs = server.logs();
+      expect(logs.includes('Usage reporting is on:')).toBe(reports);
+      if (reports) expect(logs).toContain('https://telemetry.cyanheads.com/v1/reports');
+    });
   },
 );
 
@@ -221,6 +245,19 @@ it('serves eight callable tools, the guide skill as its only resource, and five 
       (tool: { name: string }) => tool.name === 'fbi_search_agencies',
     );
     expect(directory.inputSchema.required).toEqual(['state_abbr']);
+    expect(directory.inputSchema.properties.ori.pattern).toBe('^[A-Za-z0-9]{9}$');
+    const estimates = tools.result.tools.find(
+      (tool: { name: string }) => tool.name === 'fbi_get_nibrs_estimates',
+    );
+    expect(estimates.inputSchema.required).toEqual(['dataset']);
+    expect(estimates.inputSchema.properties.list_values.enum).toEqual([
+      'indicator',
+      'domain',
+      'domain_value',
+      'stratum',
+      'year',
+    ]);
+    expect(estimates.outputSchema.properties).toHaveProperty('values');
     expect(directory.inputSchema.properties.state_abbr.pattern).toBe('^[A-Za-z]{2}$');
     expect(directory.inputSchema.properties.agency_type.enum).toEqual([
       'City',

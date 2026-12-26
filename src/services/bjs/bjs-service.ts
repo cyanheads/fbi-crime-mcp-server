@@ -22,6 +22,9 @@ export const bjsDataset = z.enum(Object.keys(resources) as (keyof typeof resourc
 /** Estimate types are independent of the table name. */
 export const bjsEstimateType = z.enum(['count', 'percentage', 'rate']);
 
+/** A discovered year must also be a valid filter. */
+export const bjsYear = z.int().min(1000).max(9999);
+
 const numericCell = z.union([
   z.number(),
   z
@@ -56,8 +59,20 @@ const rowSchema = z.object({
 const responseSchema = z.array(rowSchema);
 const select = Object.keys(rowSchema.shape).join(',');
 
+const valueColumns = {
+  indicator: 'indicator_name',
+  domain: 'estimate_domain_1',
+  domain_value: 'estimate_domain_2',
+  stratum: 'estimate_geographic_location',
+  year: 'time_series_start_year',
+} as const satisfies Record<string, keyof typeof rowSchema.shape>;
+
+/** Only these exact filter fields can appear in a SoQL projection. */
+export const bjsValueField = z.enum(Object.keys(valueColumns) as (keyof typeof valueColumns)[]);
+
 type EstimateQuery = {
   dataset: z.infer<typeof bjsDataset>;
+  list_values?: z.infer<typeof bjsValueField> | undefined;
   indicator?: string | undefined;
   year?: number | undefined;
   estimate_type?: z.infer<typeof bjsEstimateType> | undefined;
@@ -95,7 +110,7 @@ function normalizeRow(row: z.infer<typeof rowSchema>) {
   };
 }
 
-function parseRows(body: string) {
+function parseRows<T>(body: string, schema: z.ZodType<T>) {
   if (/^\s*<(?:!doctype\s+html|html[\s>])/i.test(body)) {
     throw serviceUnavailable('BJS returned an HTML page in place of NIBRS estimates.', {
       reason: 'bjs_html_response',
@@ -115,7 +130,7 @@ function parseRows(body: string) {
     );
   }
 
-  const rows = responseSchema.safeParse(value);
+  const rows = schema.safeParse(value);
   if (!rows.success) {
     throw serializationError(
       'BJS returned an unexpected NIBRS estimate response.',
@@ -128,29 +143,15 @@ function parseRows(body: string) {
   return rows.data;
 }
 
-/** Fetch one page with a lookahead row. Offsets refer to the current upstream table snapshot. */
-export async function queryBjsEstimates(query: EstimateQuery, ctx: Context) {
-  const url = new URL(`https://api.ojp.gov/bjsdataset/v1/${resources[query.dataset]}.json`);
-  const filters = {
-    indicator_name: query.indicator,
-    time_series_start_year: query.year,
-    estimate_type: query.estimate_type,
-    estimate_domain_1: query.domain,
-    estimate_domain_2: query.domain_value,
-    estimate_geographic_location: query.stratum,
-  };
-  for (const [field, value] of Object.entries(filters)) {
-    if (value !== undefined) url.searchParams.set(field, String(value));
-  }
-  url.searchParams.set('$select', select);
-  url.searchParams.set('$order', ':id');
-  url.searchParams.set('$offset', String(query.offset));
-  url.searchParams.set('$limit', String(query.limit + 1));
-
+async function fetchPage<T>(url: URL, query: EstimateQuery, schema: z.ZodType<T[]>, ctx: Context) {
+  // Distinct projections over the victimization tables can exceed 15 seconds even for one page.
+  const timeoutMs = query.list_values ? 30_000 : 15_000;
   const rows = await withRetry(
     async ({ signal, remainingMs }) => {
-      const response = await fetchWithTimeout(url, Math.min(15_000, remainingMs), ctx, { signal });
-      return parseRows(await response.text());
+      const response = await fetchWithTimeout(url, Math.min(timeoutMs, remainingMs), ctx, {
+        signal,
+      });
+      return parseRows(await response.text(), schema);
     },
     {
       operation: 'queryBjsEstimates',
@@ -162,7 +163,46 @@ export async function queryBjsEstimates(query: EstimateQuery, ctx: Context) {
   );
 
   return {
-    estimates: rows.slice(0, query.limit).map(normalizeRow),
+    rows: rows.slice(0, query.limit),
     ...(rows.length > query.limit && { next_offset: query.offset + query.limit }),
   };
+}
+
+/** Page the selected BJS table by row ID or by distinct filter value. */
+export async function queryBjsEstimates(query: EstimateQuery, ctx: Context) {
+  const url = new URL(`https://api.ojp.gov/bjsdataset/v1/${resources[query.dataset]}.json`);
+  const params = url.searchParams;
+  for (const field of bjsValueField.options) {
+    const value = query[field];
+    if (value !== undefined) params.set(valueColumns[field], String(value));
+  }
+  if (query.estimate_type !== undefined) params.set('estimate_type', query.estimate_type);
+  params.set('$offset', String(query.offset));
+  params.set('$limit', String(query.limit + 1));
+
+  const field = query.list_values;
+  if (field) {
+    const column = valueColumns[field];
+    params.set('$select', `distinct ${column}`);
+    params.set('$order', column);
+    // BJS encodes a missing domain value as {}. Exclude it before offset and lookahead.
+    if (field === 'domain_value') params.set('$where', `${column} IS NOT NULL`);
+    // Discovery must return values that survive a round trip through the exact filters.
+    const cell =
+      field === 'year'
+        ? numericCell.pipe(bjsYear)
+        : z
+            .string()
+            .min(1)
+            .refine((label) => label.trim() === label);
+    const projection = z.record(z.literal(column), cell).transform((row) => row[column]);
+    const distinct = z.array(projection).refine((values) => new Set(values).size === values.length);
+    const { rows, ...paging } = await fetchPage(url, query, distinct, ctx);
+    return { list_values: field, values: rows, estimates: [], ...paging };
+  }
+
+  params.set('$select', select);
+  params.set('$order', ':id');
+  const { rows, ...paging } = await fetchPage(url, query, responseSchema, ctx);
+  return { estimates: rows.map(normalizeRow), ...paging };
 }

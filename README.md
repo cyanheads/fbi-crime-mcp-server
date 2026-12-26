@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.6.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/fbi-crime-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/fbi-crime-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/fbi-crime-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.6.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/fbi-crime-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/fbi-crime-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/fbi-crime-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -117,6 +117,16 @@ Plugin installs load it from `skills/`; MCP clients that support the Skills exte
 ### `fbi_get_nibrs_estimates` <sub>tool</sub>
 
 Choose one BJS dataset for violent or property incidents, violent or property offenses, victimization counts and percentages, or victimization rates. Filter by year, exact indicator, estimate type, domain, domain value, or stratum. Use `next_offset` when present to continue the same query.
+
+To find exact filter values, set `list_values` to `indicator`, `domain`, `domain_value`, `stratum`, or `year`. All supplied filters apply, including a filter on the field you list. The response contains the selected field, sorted `values` and an empty `estimates` array. Years are integers. Missing domain values are excluded.
+
+```json
+{"dataset":"victimization_rates","indicator":"Robbery","year":2025,"list_values":"stratum"}
+```
+
+Choose a returned label, remove `list_values` and set `stratum` to that label to fetch estimates. Start each new query at offset 0. Check labels for each year before comparing populations.
+
+BJS can refuse a filtered discovery request with HTTP 403 even when it serves estimates for the same label. If you know the label, omit `list_values` and query the estimates directly. A refusal leaves the available values unknown.
 
 Each row carries its revision, suppression status, available uncertainty and the published rate denominator or percentage basis. National victimization rates can refer to all residents, a demographic subgroup, or law enforcement staff. Preserve those units when comparing estimates. [BJS datasets and documentation](https://bjs.ojp.gov/national-incident-based-reporting-system-nibrs-national-estimates-api)
 

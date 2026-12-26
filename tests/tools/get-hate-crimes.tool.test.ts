@@ -257,6 +257,22 @@ describe('fbi_get_hate_crimes scopes', () => {
 });
 
 describe('fbi_get_hate_crimes bias selector', () => {
+  it.each(['', ' \t'])('uses the default for a blank bias %j', async (bias) => {
+    reply('/hate-crime/national/all', capture('hate-national-2023'));
+    const result = await runToolContract(fbiGetHateCrimes, {
+      scope: 'national',
+      ...year2023,
+      bias,
+      state_abbr: ' ',
+    });
+    expect(result.structuredContent).toMatchObject({
+      bias: 'all',
+      bias_label: 'All bias motivations',
+    });
+    expect(text(result)).toContain('All bias motivations');
+    expect(requestUrl().pathname).toBe('/hate-crime/national/all');
+  });
+
   it('sends a bias code as the path segment and echoes its CDE label', async () => {
     reply('/hate-crime/national/12', capture('hate-national-bias12-2023'));
     const result = await runToolContract(fbiGetHateCrimes, {
@@ -276,7 +292,7 @@ describe('fbi_get_hate_crimes bias selector', () => {
 
   it('advertises all plus the 34 probed codes, each mapped to its label in the description', () => {
     const bias = fbiGetHateCrimes.input.shape.bias;
-    const values = bias.unwrap().options;
+    const values = bias.out.unwrap().options;
     expect(values).toHaveLength(35);
     expect(values).toContain('all');
     expect(values).toContain('15');

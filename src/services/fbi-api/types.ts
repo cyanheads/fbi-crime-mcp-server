@@ -113,9 +113,7 @@ export type FbiSummarizedResponse = z.infer<typeof FbiSummarizedResponseSchema>;
 
 /** A CDE scope with its identifier, sent as given, so callers pass it uppercased. */
 export type CdeScope =
-  | { scope: 'national' }
-  | { scope: 'state'; stateAbbr: string }
-  | { scope: 'agency'; ori: string };
+  { scope: 'national' } | { scope: 'state'; stateAbbr: string } | { scope: 'agency'; ori: string };
 
 /** Scope and MM-YYYY window for a CDE `{endpoint}/{scope}/{selector}` request. */
 export type CdeScopedWindow = CdeScope & { from: string; to: string };

@@ -6,6 +6,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import {
   identifierCheck,
   includeMonthlyField,
@@ -155,12 +156,9 @@ export const fbiGetArrests = tool('fbi_get_arrests', {
 
   input: z.object({
     scope: scopeField,
-    offense: z
-      .enum(OFFENSE_VALUES)
-      .default('all')
-      .describe(
-        `CDE arrest offense code to narrow the counts to, or all (default). A code counts only its own CDE Offense Breakdown row: for a category total use all and read offense_category, and for a category's sex, race, or age breakdown sum its codes. Multi-code categories: Homicide Offenses 11, 12; Human Trafficking 101, 102; Prostitution Offenses 140–143; Drug/Narcotic Offenses 150–160; Gambling Offenses 170–173; Vagrancy/Loitering 300, 330. Every other code is its own category. Codes: ${codeListing(OFFENSE_LABELS)}.`,
-      ),
+    offense: blankAsUnset(z.enum(OFFENSE_VALUES).default('all')).describe(
+      `CDE arrest offense code to narrow the counts to, or all (default). A code counts only its own CDE Offense Breakdown row: for a category total use all and read offense_category, and for a category's sex, race, or age breakdown sum its codes. Multi-code categories: Homicide Offenses 11, 12; Human Trafficking 101, 102; Prostitution Offenses 140–143; Drug/Narcotic Offenses 150–160; Gambling Offenses 170–173; Vagrancy/Loitering 300, 330. Every other code is its own category. Codes: ${codeListing(OFFENSE_LABELS)}.`,
+    ),
     ...rangeFields,
     include_monthly: includeMonthlyField,
   }),

@@ -1,6 +1,6 @@
 # fbi-crime-mcp-server - Directory Structure
 
-Generated on: 2026-12-10 14:19:33
+Generated on: 2026-12-26 14:28:07
 
 ```text
 fbi-crime-mcp-server/
@@ -169,6 +169,7 @@ fbi-crime-mcp-server/
 │   │       │   ├── get-police-employees.tool.ts
 │   │       │   ├── list-code-table.tool.ts
 │   │       │   └── search-agencies.tool.ts
+│   │       ├── blank-as-unset.ts
 │   │       ├── cde-monthly.ts
 │   │       ├── cde-scoped-range.ts
 │   │       └── cde-totals.ts
@@ -285,6 +286,7 @@ fbi-crime-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

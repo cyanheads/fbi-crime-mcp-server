@@ -11,7 +11,7 @@
 | `fbi_get_hate_crimes` | Hate crime incident and bias-section totals summed over a month window; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `bias`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
 | `fbi_get_arrests` | Arrest totals by offense, arrestee sex and race, and age; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `offense`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
 | `fbi_get_nibrs_breakdown` | NIBRS victim, offender, and offense category totals for one offense; national/state/agency; opt-in monthly rows. | `scope`, `state_abbr` or `ori`, `offense`, `from_year`/`from_month`, `to_year`/`to_month`, `include_monthly` | `readOnlyHint` |
-| `fbi_get_nibrs_estimates` | BJS annual weighted national incident, offense, and victimization estimates with published uncertainty and suppression. | `dataset`, `year`, `indicator`, `estimate_type`, `domain`, `domain_value`, `stratum`, `limit`, `offset` | `readOnlyHint` |
+| `fbi_get_nibrs_estimates` | BJS annual weighted national incident, offense, and victimization estimates with published uncertainty, suppression and exact filter discovery. | `dataset`, `list_values`, `year`, `indicator`, `estimate_type`, `domain`, `domain_value`, `stratum`, `limit`, `offset` | `readOnlyHint` |
 | `fbi_get_leoka` | Officer fatality trends, raw CDE YTD totals, weapons, circumstances, demographics, and timelines. | `period` (ytd/monthly), `year`, `month` (required for monthly) | `readOnlyHint` |
 | `fbi_get_police_employees` | Annual law enforcement staffing: sworn officers and civilians by sex, employees per 1,000 people, participated population, coverage; national/state/agency. | `scope`, `state_abbr` or `ori`, `from_year`, `to_year` | `readOnlyHint` |
 | `fbi_get_agency` | Unavailable: decommissioned UCR agency profile; `fbi_search_agencies` covers ORI, type, counties, and NIBRS status. | `ori` (unused) | `readOnlyHint` |
@@ -163,6 +163,10 @@ Call `fbi_get_leoka` with `period="ytd"` and `year`, or `period="monthly"`, `yea
 ---
 
 ## Design Decisions
+
+**Discover labels within the filtered BJS table.** Labels can vary by year and population. A distinct projection ordered by the selected column pages through the available choices without scanning estimate pages. Missing domain values cannot be used as filters, so the query excludes them before applying the offset. Estimate pages retain their row ID order.
+
+**Optional string filters tolerate blank forms.** Normalize empty and whitespace-only strings before validation so omitted defaults still apply. Nonblank identifiers keep their exact length and character checks.
 
 **Entity selection comes from scoped actuals.** Agency responses also include state/national comparison rates. Selecting rates by the entity in `actuals` prevents reporting another jurisdiction's rate; absent scoped actuals produce `no_data`. Comparison entities are returned only inside `comparisons` when requested and never substituted into the scoped rows.
 

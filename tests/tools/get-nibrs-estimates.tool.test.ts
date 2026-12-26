@@ -63,7 +63,30 @@ function reply(body: unknown): void {
   http.route({ match: (r) => new URL(r.url).origin === origin, respond: Response.json(body) });
 }
 
+function requestUrl() {
+  const [call] = http.calls;
+  if (!call) throw new Error('Expected one BJS request');
+  return new URL(call.request.url);
+}
+
 describe('fbi_get_nibrs_estimates', () => {
+  it('trims supplied labels and leaves ordinary estimate pages unchanged', async () => {
+    reply([weightedRate]);
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      indicator: '  Robbery ',
+      stratum: ' National ',
+    });
+    const page = expectParity(result);
+    expect(Object.keys(page).sort()).toEqual(['dataset', 'estimates', 'limit', 'offset', 'source']);
+    expect(page.estimates[0]).toMatchObject({ indicator: 'Robbery', stratum: 'National' });
+    expect(Object.fromEntries(requestUrl().searchParams)).toMatchObject({
+      indicator_name: 'Robbery',
+      estimate_geographic_location: 'National',
+      $order: ':id',
+    });
+  });
+
   it.each([
     ['violent_incidents', 'r32q-bdaw'],
     ['property_incidents', 'iv7i-eah6'],
@@ -111,9 +134,7 @@ describe('fbi_get_nibrs_estimates', () => {
       limit: 2,
     });
     const page = expectParity(result);
-    const [call] = http.calls;
-    if (!call) throw new Error('Expected one BJS request');
-    const params = new URL(call.request.url).searchParams;
+    const params = requestUrl().searchParams;
     expect(Object.fromEntries(params)).toMatchObject({
       indicator_name: 'Robbery',
       time_series_start_year: '2025',
@@ -244,7 +265,39 @@ describe('fbi_get_nibrs_estimates', () => {
     expect(fbiGetNibrsEstimates.input.safeParse({ dataset: 'wrong' }).success).toBe(false);
   });
 
-  it.each([{ limit: 0 }, { offset: -1 }, { year: 25 }, { domain: '  ' }])(
+  it.each(['', '  ', '\t\n'])(
+    'omits blank label and type filters %j before HTTP',
+    async (blank) => {
+      reply([weightedRate]);
+      const result = await runToolContract(fbiGetNibrsEstimates, {
+        ...input,
+        indicator: blank,
+        domain: blank,
+        domain_value: blank,
+        stratum: blank,
+        estimate_type: blank,
+        year: 2025,
+      });
+      expect(expectParity(result).estimates[0]).toMatchObject({ indicator: 'Robbery' });
+      const params = requestUrl().searchParams;
+      expect([...params.keys()].sort()).toEqual([
+        '$limit',
+        '$offset',
+        '$order',
+        '$select',
+        'time_series_start_year',
+      ]);
+      expect(params.get('time_series_start_year')).toBe('2025');
+    },
+  );
+
+  it('retains integer-to-string repair for numeric domain values', async () => {
+    reply([]);
+    expectParity(await runToolContract(fbiGetNibrsEstimates, { ...input, domain_value: 12 }));
+    expect(requestUrl().searchParams.get('estimate_domain_2')).toBe('12');
+  });
+
+  it.each([{ limit: 0 }, { offset: -1 }, { year: 25 }, { domain: {} }, { estimate_type: 'other' }])(
     'rejects invalid input before HTTP (%j)',
     async (invalid) => {
       const result = await runToolContract(fbiGetNibrsEstimates, { ...input, ...invalid });
@@ -255,6 +308,282 @@ describe('fbi_get_nibrs_estimates', () => {
       expect(http.calls).toHaveLength(0);
     },
   );
+});
+
+describe('BJS filter discovery', () => {
+  it.each([
+    ['violent_incidents', 'r32q-bdaw', 'indicator', 'indicator_name', 'Robbery', 'Robbery'],
+    [
+      'property_incidents',
+      'iv7i-eah6',
+      'indicator',
+      'indicator_name',
+      'Burglary/B&E',
+      'Burglary/B&E',
+    ],
+    [
+      'violent_offenses',
+      'x3sz-eb6y',
+      'domain',
+      'estimate_domain_1',
+      'Weapon involved',
+      'Weapon involved',
+    ],
+    [
+      'property_offenses',
+      'kj7p-vx4s',
+      'domain_value',
+      'estimate_domain_2',
+      '1 offender',
+      '1 offender',
+    ],
+    [
+      'victimization_counts',
+      'ms42-n765',
+      'stratum',
+      'estimate_geographic_location',
+      'National',
+      'National',
+    ],
+    ['victimization_rates', 'uy37-xgmh', 'year', 'time_series_start_year', '2025', 2025],
+  ] as const)(
+    'queries %s (%s) for distinct %s in one ordered projection',
+    async (dataset, id, field, column, cell, value) => {
+      reply([{ [column]: cell }]);
+      const result = await runToolContract(fbiGetNibrsEstimates, { dataset, list_values: field });
+      expect(expectParity(result)).toEqual({
+        source: 'BJS NIBRS National Estimates',
+        dataset,
+        limit: 25,
+        offset: 0,
+        estimates: [],
+        list_values: field,
+        values: [value],
+      });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(http.calls).toHaveLength(1);
+      const url = requestUrl();
+      expect(url.pathname).toBe(`/bjsdataset/v1/${id}.json`);
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        $select: `distinct ${column}`,
+        $order: column,
+        $limit: '26',
+        $offset: '0',
+        ...(field === 'domain_value' && { $where: 'estimate_domain_2 IS NOT NULL' }),
+      });
+    },
+  );
+
+  it('combines every exact filter, including the selected field, before paging', async () => {
+    reply([{ estimate_domain_2: 'Black' }]);
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      list_values: 'domain_value',
+      year: 2025,
+      indicator: ' Robbery ',
+      estimate_type: 'rate',
+      domain: 'Race-specific victimization rate',
+      domain_value: 'Black',
+      stratum: 'National',
+    });
+    expect(expectParity(result).values).toEqual(['Black']);
+    expect(Object.fromEntries(requestUrl().searchParams)).toMatchObject({
+      time_series_start_year: '2025',
+      indicator_name: 'Robbery',
+      estimate_type: 'rate',
+      estimate_domain_1: 'Race-specific victimization rate',
+      estimate_domain_2: 'Black',
+      estimate_geographic_location: 'National',
+      $where: 'estimate_domain_2 IS NOT NULL',
+    });
+  });
+
+  it('keeps different strata distinct and strips blank form fields in both modes', async () => {
+    http.route({
+      match: () => true,
+      respond: (r) => {
+        const params = new URL(r.url).searchParams;
+        return Response.json(
+          params.get('$select') === 'distinct estimate_geographic_location'
+            ? [{ estimate_geographic_location: 'Race:Non-Hispanic Black National' }]
+            : [weightedRate],
+        );
+      },
+    });
+    const filters = {
+      ...input,
+      year: 2025,
+      indicator: 'Robbery',
+      domain: ' ',
+      domain_value: '',
+      estimate_type: '',
+      stratum: '\t',
+    };
+    const found = expectParity(
+      await runToolContract(fbiGetNibrsEstimates, { ...filters, list_values: 'stratum' }),
+    );
+    expect(found.values).toEqual(['Race:Non-Hispanic Black National']);
+    const ordinary = expectParity(
+      await runToolContract(fbiGetNibrsEstimates, { ...filters, list_values: '  ' }),
+    );
+    expect(ordinary).not.toHaveProperty('values');
+    expect(ordinary.estimates[0]?.indicator).toBe('Robbery');
+    for (const { request } of http.calls) {
+      const params = new URL(request.url).searchParams;
+      expect([...params.keys()].sort()).toEqual([
+        '$limit',
+        '$offset',
+        '$order',
+        '$select',
+        'indicator_name',
+        'time_series_start_year',
+      ]);
+      expect(params.get('time_series_start_year')).toBe('2025');
+    }
+  });
+
+  it.each([
+    ['Race:Black National', ['2022'], [2022]],
+    ['Race:Non-Hispanic Black National', ['2023', '2024', 2025], [2023, 2024, 2025]],
+    ['Unknown', [], []],
+  ] as const)('lists years for the exact stratum %s', async (stratum, years, expected) => {
+    reply(years.map((time_series_start_year) => ({ time_series_start_year })));
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      list_values: 'year',
+      stratum,
+    });
+    expect(expectParity(result).values).toEqual(expected);
+    expect(requestUrl().searchParams.get('estimate_geographic_location')).toBe(stratum);
+    if (!expected.length)
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('year') });
+  });
+
+  it('pages projected labels with lookahead, including an exact last page and past the end', async () => {
+    const labels = Array.from({ length: 402 }, (_, n) => ({
+      estimate_geographic_location: `Group ${n}`,
+    }));
+    http.route({
+      match: () => true,
+      respond: (r) => {
+        const params = new URL(r.url).searchParams;
+        const start = Number(params.get('$offset'));
+        return Response.json(labels.slice(start, start + Number(params.get('$limit'))));
+      },
+    });
+    for (const [offset, limit, length, next] of [
+      [0, 300, 200, 200],
+      [200, 200, 200, 400],
+      [400, 2, 2, undefined],
+      [402, 300, 0, undefined],
+    ] as const) {
+      const result = await runToolContract(fbiGetNibrsEstimates, {
+        ...input,
+        list_values: 'stratum',
+        limit,
+        offset,
+      });
+      const page = expectParity(result);
+      expect(page.values).toHaveLength(length);
+      if (length) expect(page.values?.[0]).toBe(`Group ${offset}`);
+      expect(page.next_offset).toBe(next);
+      if (limit > 200)
+        expect(result.structuredContent).toMatchObject({
+          limit: 200,
+          notice: expect.stringContaining('reduced to 200'),
+        });
+      if (!length)
+        expect(result.structuredContent).toMatchObject({
+          notice: expect.stringContaining('stratum'),
+        });
+    }
+  });
+
+  it.each(['estimate_type', ':id', 'year,estimate', '__proto__', 'constructor'])(
+    'rejects unknown list_values %j before HTTP',
+    async (list_values) => {
+      const result = await runToolContract(fbiGetNibrsEstimates, { ...input, list_values });
+      expect(result.structuredContent).toMatchObject({
+        error: { code: JsonRpcErrorCode.InvalidParams },
+      });
+      expect(http.calls).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['year', {}],
+    ['year', { time_series_start_year: '2' }],
+    ['year', { time_series_start_year: 999 }],
+    ['year', { time_series_start_year: 10000 }],
+    ['year', { time_series_start_year: 'unknown' }],
+    ['year', { time_series_start_year: 2022.5 }],
+    ['indicator', { indicator_name: 42 }],
+    ['indicator', { indicator_name: ' Robbery' }],
+    ['domain', { estimate_domain_1: '  ' }],
+    ['stratum', { estimate_geographic_location: 'National\t' }],
+    ['domain_value', { estimate_domain_2: '' }],
+    ['domain_value', { estimate_domain_2: null }],
+    ['domain_value', {}],
+    ['stratum', { indicator_name: 'Robbery' }],
+  ] as const)(
+    'reports a malformed %s response instead of an empty result (%j)',
+    async (list_values, row) => {
+      reply([row]);
+      const result = await runToolContract(fbiGetNibrsEstimates, { ...input, list_values });
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.SerializationError,
+          data: { reason: 'bjs_invalid_response', retryable: false },
+        },
+      });
+      expect(result.content[0]).toMatchObject({
+        text: expect.stringContaining('BJS National Estimates API'),
+      });
+      expect(http.calls).toHaveLength(1);
+    },
+  );
+});
+
+describe('BJS discovery boundaries', () => {
+  it('preserves reusable years at both input bounds', async () => {
+    reply([{ time_series_start_year: '1000' }, { time_series_start_year: 9999 }]);
+    const result = await runToolContract(fbiGetNibrsEstimates, { ...input, list_values: 'year' });
+    expect(expectParity(result).values).toEqual([1000, 9999]);
+  });
+
+  it.each([
+    ['year', [{ time_series_start_year: '2025' }, { time_series_start_year: 2025 }]],
+    ['domain', [{ estimate_domain_1: 'Weapons' }, { estimate_domain_1: 'Weapons' }]],
+  ] as const)('rejects a duplicate %s in the lookahead row', async (list_values, rows) => {
+    reply(rows);
+    const result = await runToolContract(fbiGetNibrsEstimates, { ...input, list_values, limit: 1 });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.SerializationError,
+        data: { reason: 'bjs_invalid_response', retryable: false },
+      },
+    });
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining('BJS National Estimates API'),
+    });
+    expect(http.calls).toHaveLength(1);
+  });
+
+  it('preserves a refused discovery query without inventing an empty page', async () => {
+    http.route({ match: () => true, respond: new Response('Forbidden', { status: 403 }) });
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      list_values: 'year',
+      stratum: 'National',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.Forbidden, data: { status: 403 } },
+    });
+    expect(result.structuredContent).not.toHaveProperty('values');
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('403') });
+    expect(http.calls).toHaveLength(1);
+  });
 });
 
 describe('BJS HTTP failures', () => {

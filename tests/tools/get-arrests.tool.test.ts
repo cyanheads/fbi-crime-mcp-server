@@ -351,6 +351,22 @@ describe('fbi_get_arrests scopes', () => {
 });
 
 describe('fbi_get_arrests offense selector', () => {
+  it.each(['', ' \t'])('uses the default for a blank offense %j', async (offense) => {
+    reply('/arrest/national/all', capture('arrest-national-2023'));
+    const result = await runToolContract(fbiGetArrests, {
+      scope: 'national',
+      ...year2023,
+      offense,
+      ori: ' ',
+    });
+    expect(result.structuredContent).toMatchObject({
+      offense: 'all',
+      offense_label: 'All offenses',
+    });
+    expect(text(result)).toContain('All offenses');
+    expect(requestUrl().pathname).toBe('/arrest/national/all');
+  });
+
   it('sends an offense code as the path segment and echoes its CDE label', async () => {
     reply('/arrest/national/30', capture('arrest-national-robbery30-2023'));
     const result = await runToolContract(fbiGetArrests, {
@@ -455,7 +471,7 @@ describe('fbi_get_arrests offense selector', () => {
 
   it('advertises all plus the CDE codes, each mapped to its label in the description', () => {
     const offense = fbiGetArrests.input.shape.offense;
-    const values = offense.unwrap().options;
+    const values = offense.out.unwrap().options;
     expect(values).toHaveLength(48);
     expect(values).toContain('all');
     expect(values).toContain('30');

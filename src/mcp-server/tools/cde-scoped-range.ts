@@ -10,6 +10,7 @@
  */
 
 import { type TypedFail, z } from '@cyanheads/mcp-ts-core';
+import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import type { CdeScopedWindow, CdeYearWindow } from '@/services/fbi-api/types.js';
 
 /**
@@ -17,14 +18,7 @@ import type { CdeScopedWindow, CdeYearWindow } from '@/services/fbi-api/types.js
  * declares all four.
  */
 export type ScopedRangeReason =
-  | 'scope_param_missing'
-  | 'scope_param_incompatible'
-  | 'year_out_of_range'
-  | 'invalid_date_range';
-
-/** A blank identifier from a form client is unset, never a value to validate. */
-const blankAsUnset = <T extends z.ZodType>(schema: T) =>
-  z.preprocess((value) => (value === '' ? undefined : value), schema);
+  'scope_param_missing' | 'scope_param_incompatible' | 'year_out_of_range' | 'invalid_date_range';
 
 /** The scope field and the identifier fields state and agency scope each require one of. */
 export function scopeFields() {

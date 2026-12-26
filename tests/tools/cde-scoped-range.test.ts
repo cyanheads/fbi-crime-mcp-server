@@ -85,6 +85,12 @@ describe('scopedRangeFields', () => {
     expect(JSON.stringify(properties.from_year)).toContain('1991 through the current year');
   });
   it('reads a blank identifier as unset and still validates a real one', () => {
+    expect(schema.parse({ scope: 'national', ...base, state_abbr: '  ', ori: '\t' })).toMatchObject(
+      {
+        state_abbr: undefined,
+        ori: undefined,
+      },
+    );
     expect(schema.parse({ scope: 'national', ...base, state_abbr: '', ori: '' })).toMatchObject({
       state_abbr: undefined,
       ori: undefined,

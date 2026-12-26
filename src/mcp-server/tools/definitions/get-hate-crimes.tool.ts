@@ -6,6 +6,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import {
   identifierCheck,
   includeMonthlyField,
@@ -145,12 +146,9 @@ export const fbiGetHateCrimes = tool('fbi_get_hate_crimes', {
 
   input: z.object({
     scope: scopeField,
-    bias: z
-      .enum(BIAS_VALUES)
-      .default('all')
-      .describe(
-        `Bias motivation code to narrow the counts to, or all (default). With a code, incidents count that motivation plus multiple-bias incidents that include it. Codes: ${codeListing(BIAS_LABELS)}.`,
-      ),
+    bias: blankAsUnset(z.enum(BIAS_VALUES).default('all')).describe(
+      `Bias motivation code to narrow the counts to, or all (default). With a code, incidents count that motivation plus multiple-bias incidents that include it. Codes: ${codeListing(BIAS_LABELS)}.`,
+    ),
     ...rangeFields,
     include_monthly: includeMonthlyField,
   }),

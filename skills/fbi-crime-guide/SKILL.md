@@ -4,7 +4,7 @@ description: Gates for reporting BJS national NIBRS estimates and FBI Crime Data
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
@@ -40,5 +40,9 @@ Aggregate US crime statistics from the FBI Crime Data Explorer (CDE): monthly of
 10. **LEOKA `totals` counts felonious killings only.** For officers killed, read `deaths_by_year` (Felonious and Accidental, `period: "ytd"` only; the current year's entry is year-to-date) or `deaths_by_region`, and add both types for all deaths. `totals` is CDE's raw year-to-date block. Its `total_officers` matches the requested year's Felonious entry for `period: "ytd"` and counts felonious deaths through the requested month for `period: "monthly"`. CDE leaves the `dod`/`doi` split undefined. For activity in an accidental death use `officer_activity`. For felonious killings use `officer_circumstances_time_of_attack`. `weapons` counts weapons used by offenders in felonious killings, so summing it cannot give an officer death toll.
 
 ## Workflows
+
+**Compare BJS estimates across years.** In `fbi_get_nibrs_estimates`, keep the dataset and indicator fixed and request `list_values: "stratum"` for each year. Follow `next_offset` until you find the population or reach the end. In `victimization_rates`, 2022 has `Race:Black National` and 2025 has `Race:Non-Hispanic Black National`. Treat these as different populations. To check which years use one label, set `stratum` to that label, remove `year` and request `list_values: "year"`. Reset the offset when changing filters. Omit `list_values` to retrieve the estimates.
+
+If BJS refuses discovery with HTTP 403, availability is unknown. Try an estimate query with the exact label and year. Never substitute a different demographic group.
 
 **Per-year values from one call.** `fbi_get_hate_crimes`, `fbi_get_arrests`, and `fbi_get_nibrs_breakdown` sum the whole window. With `include_monthly`, the arrest, incident, and offense counts in the month rows add up to the window's totals, so one call over several years, summed by year, replaces a call per year and carries the coverage Gate 4 needs. `fbi_get_crime_estimates` and `fbi_get_police_employees` already return one row per month or year.

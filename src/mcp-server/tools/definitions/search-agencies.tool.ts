@@ -9,6 +9,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { ATTR_MCP_TOOL_NAME, createCounter } from '@cyanheads/mcp-ts-core/utils';
+import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { getFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
 import type { FbiDirectoryAgency } from '@/services/fbi-api/types.js';
 
@@ -44,13 +45,6 @@ const AGENCY_TYPES = [
   'University or College',
   'Tribal',
 ] as const;
-
-/** A blank or whitespace-only optional string from a form client means the filter is unset. */
-const blankOrSpaceAsUnset = <T extends z.ZodType>(schema: T) =>
-  z.preprocess(
-    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    schema,
-  );
 
 type Agency = {
   ori: string;
@@ -171,21 +165,22 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
       .length(2)
       .regex(/^[A-Za-z]{2}$/, 'Use two ASCII letters for state_abbr.')
       .describe('Two ASCII-letter state abbreviation (e.g. TX, DC, PR); case-insensitive.'),
-    ori: z
-      .string()
-      .length(9)
-      .regex(/^[A-Za-z0-9]{9}$/, 'Use nine ASCII letters or digits for ori.')
-      .optional()
-      .describe(
-        'Exact ORI, nine ASCII letters or digits, case-insensitive. Supply state_abbr separately (e.g. GU for GM0010000).',
-      ),
-    name_contains: blankOrSpaceAsUnset(z.string().optional()).describe(
+    ori: blankAsUnset(
+      z
+        .string()
+        .length(9)
+        .regex(/^[A-Za-z0-9]{9}$/, 'Use nine ASCII letters or digits for ori.')
+        .optional(),
+    ).describe(
+      'Exact ORI, nine ASCII letters or digits, case-insensitive. Supply state_abbr separately (e.g. GU for GM0010000).',
+    ),
+    name_contains: blankAsUnset(z.string().optional()).describe(
       'Words or word fragments that must all appear in the agency name, in any order, case-insensitively (e.g. "san antonio police").',
     ),
-    county: blankOrSpaceAsUnset(z.string().optional()).describe(
+    county: blankAsUnset(z.string().optional()).describe(
       "County name, e.g. Bexar or Bexar County. CDE lists county names without a County, Parish, or Borough suffix and keeps CITY on independent cities (FAIRFAX CITY beside FAIRFAX), so a name equal to none of the state's counties is retried without a trailing County, Parish, Borough, Census Area, Municipality, or City and Borough. Case, accents, spaces, periods, apostrophes, and hyphens are ignored. The whole words Saint and Sainte match St. and Ste. respectively. Matches an agency when it equals any of the agency's counties, so an agency serving several counties matches each of them.",
     ),
-    agency_type: blankOrSpaceAsUnset(z.enum(AGENCY_TYPES).optional()).describe(
+    agency_type: blankAsUnset(z.enum(AGENCY_TYPES).optional()).describe(
       'Agency type: City, County, Other State Agency, Other, State Police, University or College, or Tribal.',
     ),
     // Not .int(): Zod advertises and enforces Number.MAX_SAFE_INTEGER for it, which would reject
