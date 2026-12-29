@@ -13,8 +13,10 @@ import {
   escapeMarkdown,
   formatNumber,
   formatPercent,
+  latestUcrMonth,
   scopeHeading,
   scopeLine,
+  ucrRefreshDate,
 } from '@/mcp-server/tools/cde-totals.js';
 import { getFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
 
@@ -146,11 +148,8 @@ const CrimeEstimatesOutputSchema = z.object({
     )
     .describe('Monthly data rows sorted chronologically.'),
   total_months: z.number().describe('Number of months returned.'),
-  data_last_updated: z.string().optional().describe('Date the CDE last refreshed this data.'),
-  max_data_date: z
-    .string()
-    .optional()
-    .describe('Latest data date reported by CDE, in the provider format.'),
+  data_last_updated: ucrRefreshDate,
+  max_data_date: latestUcrMonth,
   comparisons: z
     .array(
       z
@@ -221,7 +220,7 @@ function formatCrimeEstimates(result: z.infer<typeof CrimeEstimatesOutputSchema>
 
 export const fbiGetCrimeEstimates = tool('fbi_get_crime_estimates', {
   title: 'FBI Get Crime Estimates',
-  description: `Monthly offense rates (per 100,000 participating population), raw counts, population denominators and provider reporting coverage from FBI CDE, January ${FLOOR_YEAR} through the current year. Missing rates are null. CDE may use zero counts as placeholders when participating population is zero. National scope omits identifiers; state requires only state_abbr; agency requires only ori. Identifiers are case-insensitive; start must be no later than end. Set include_comparisons on state or agency scope to also get the comparison rates CDE sends for the same months (an agency's state and the United States, or a state's United States). Missing coverage stays null and participation may be incomplete. Offenses: violent-crime, property-crime, robbery, burglary, larceny, motor-vehicle-theft, arson, aggravated-assault, rape, homicide.`,
+  description: `Monthly offense rates (per 100,000 participating population), reported counts, population denominators and provider reporting coverage from FBI CDE, January ${FLOOR_YEAR} through the current year. Use fbi_get_annual_crime_estimates for annual national and state estimates adjusted for incomplete reporting. Missing rates are null. CDE may use zero counts as placeholders when participating population is zero. National scope omits identifiers; state requires only state_abbr; agency requires only ori. Identifiers are case-insensitive; start must be no later than end. Set include_comparisons on state or agency scope to also get the comparison rates CDE sends for the same months (an agency's state and the United States, or a state's United States). Missing coverage stays null and participation may be incomplete. Offenses: violent-crime, property-crime, robbery, burglary, larceny, motor-vehicle-theft, arson, aggravated-assault, rape, homicide.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   errors: [

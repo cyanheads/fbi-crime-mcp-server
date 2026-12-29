@@ -15,6 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fbiGetCrimeEstimates } from '@/mcp-server/tools/definitions/get-crime-estimates.tool.js';
 import { fbiGetLeoka } from '@/mcp-server/tools/definitions/get-leoka.tool.js';
+import { fbiGetNibrsEstimates } from '@/mcp-server/tools/definitions/get-nibrs-estimates.tool.js';
 import { fbiGetPoliceEmployees } from '@/mcp-server/tools/definitions/get-police-employees.tool.js';
 import { initFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
 import { FbiSummarizedResponseSchema } from '@/services/fbi-api/types.js';
@@ -471,7 +472,9 @@ describe('absent and malformed upstream data (#11)', () => {
     expect(result.structuredContent).toMatchObject({
       error: { code: JsonRpcErrorCode.ServiceUnavailable, data: { retryAttempts: 4 } },
     });
-    expect(text(result)).toContain('FBI API returned HTML instead of JSON');
+    expect(text(result)).toContain('FBI Crime Data Explorer');
+    expect(text(result)).toContain('no usable response after 4 attempts');
+    expect(text(result)).toContain('repeat the same call');
     expect(http.calls).toHaveLength(4);
   });
   it('carries month_required recovery without fetching', async () => {
@@ -549,9 +552,16 @@ describe('CDE cancellation and retry boundaries', () => {
     expect(result.structuredContent).toMatchObject({
       error: {
         code: JsonRpcErrorCode.Timeout,
-        data: { reason: 'retry_deadline_exceeded' },
+        data: {
+          reason: 'retry_deadline_exceeded',
+          retryable: true,
+          retryAttempts: http.calls.length,
+        },
       },
     });
+    expect(text(result)).toContain('FBI Crime Data Explorer');
+    expect(text(result)).toContain('50 seconds');
+    expect(text(result)).not.toContain('FbiApiService');
     expect(text(result)).not.toContain('no_data');
   });
   it('retries a transient request and preserves populated denominators after recovery', async () => {
@@ -682,10 +692,93 @@ describe('api.data.gov gateway refusals', () => {
     expect(result.structuredContent).toMatchObject({
       error: { code: JsonRpcErrorCode.ServiceUnavailable, data: { status } },
     });
-    expect(errorData(result)).not.toHaveProperty('recovery');
-    expect(text(result)).not.toContain('Recovery:');
+    expect(errorData(result)).toMatchObject({
+      retryable: true,
+      retryAttempts: 4,
+      recovery: { hint: expect.stringContaining('repeat the same call') },
+    });
+    expect(text(result)).toContain('FBI Crime Data Explorer');
+    expect(text(result)).toContain('HTTP 500 after 4 attempts');
+    expect(text(result)).toContain('Recovery:');
+    expect(text(result)).not.toMatch(/FBI_API_KEY|api.data.gov|quota/);
     expect(text(result)).not.toContain('upstream text');
   });
+});
+
+describe('transient source failures', () => {
+  for (const [mode, source, call] of [
+    [
+      'LEOKA',
+      'FBI Crime Data Explorer',
+      () => runToolContract(fbiGetLeoka, { period: 'ytd', year: 2023 }),
+    ],
+    [
+      'estimates',
+      'BJS National Estimates API',
+      () => runToolContract(fbiGetNibrsEstimates, { dataset: 'violent_incidents' }),
+    ],
+    [
+      'discovery',
+      'BJS National Estimates API',
+      () =>
+        runToolContract(fbiGetNibrsEstimates, {
+          dataset: 'violent_incidents',
+          list_values: 'year',
+        }),
+    ],
+  ] as const) {
+    it(`identifies the source after a network failure on ${mode} without inventing a status`, async () => {
+      vi.useFakeTimers();
+      http.route({
+        match: () => true,
+        respond: () => {
+          throw new TypeError('connection failed');
+        },
+      });
+      const pending = call();
+      await vi.advanceTimersByTimeAsync(60_000);
+      const result = await pending;
+      expect(http.calls).toHaveLength(4);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ServiceUnavailable,
+          data: { retryable: true, retryAttempts: 4 },
+        },
+      });
+      expect(text(result)).toContain(source);
+      expect(text(result)).toContain('no usable response after 4 attempts');
+      expect(text(result)).toContain('repeat the same call');
+      expect(text(result)).not.toMatch(/HTTP \d|FBI_API_KEY|list_values/);
+    });
+
+    it(`honors a long Retry-After on the first ${mode} failure`, async () => {
+      http.route({
+        match: () => true,
+        respond: () =>
+          new Response('private', {
+            status: 503,
+            headers: { 'Retry-After': '310' },
+          }),
+      });
+      const result = await call();
+      expect(http.calls).toHaveLength(1);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ServiceUnavailable,
+          data: {
+            status: 503,
+            retryable: true,
+            retryAttempts: 1,
+            retryAfter: 310,
+            recovery: { hint: expect.stringContaining('310 seconds') },
+          },
+        },
+      });
+      expect(text(result)).toContain(source);
+      expect(text(result)).toContain('HTTP 503 after 1 attempt)');
+      expect(text(result)).not.toContain('private');
+    });
+  }
 });
 
 describe('scoped populations and coverage (#19)', () => {

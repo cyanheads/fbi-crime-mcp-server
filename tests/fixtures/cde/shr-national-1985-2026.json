@@ -1,0 +1,170 @@
+{
+  "victim": {
+    "age": {
+      "0-9": 26651,
+      "10-19": 83392,
+      "20-29": 217695,
+      "30-39": 149901,
+      "40-49": 89564,
+      "50-59": 50283,
+      "60-69": 27564,
+      "70-79": 14605,
+      "80-89": 6815,
+      "Unknown": 9799,
+      "90-Older": 1302
+    },
+    "sex": {
+      "Male": 522388,
+      "Female": 153766,
+      "Unknown": 1417,
+      "Not Specified": 0
+    },
+    "race": {
+      "Asian": 11188,
+      "White": 315799,
+      "Unknown": 8953,
+      "Multiple": 0,
+      "Not Specified": 0,
+      "Black or African American": 335416,
+      "American Indian or Alaska Native": 5834,
+      "Native Hawaiian or Other Pacific Islander": 381,
+      "Asian, Native Hawaiian, or Other Pacific Islander": 0
+    },
+    "ethnicity": {
+      "Unknown": 52947,
+      "Multiple": 0,
+      "Not Specified": 303426,
+      "Hispanic or Latino": 83633,
+      "Not Hispanic or Latino": 237565
+    }
+  },
+  "offense": {
+    "weapons": {
+      "Other": 63694,
+      "Rifle": 19338,
+      "Poison": 468,
+      "Firearm": 82274,
+      "Handgun": 314288,
+      "Shotgun": 22012,
+      "Drowning": 749,
+      "Explosives": 289,
+      "Asphyxiation": 4045,
+      "Blunt Object": 27260,
+      "Other Firearm": 4458,
+      "Personal Weapons": 36956,
+      "Motor Vehicle/Vessel": 0,
+      "Fire/Incendiary Device": 4309,
+      "Knife/Cutting Instrument": 87565,
+      "Pushed or Thrown Out Window": 145,
+      "Drugs/Narcotics/Sleeping Pills": 3129,
+      "Strangulation - Include Hanging": 6592
+    },
+    "circumstance": {
+      "Rape": 2454,
+      "Arson": 2737,
+      "Other": 86207,
+      "Larceny": 982,
+      "Robbery": 43331,
+      "Abortion": 11,
+      "Burglary": 4787,
+      "Gambling": 451,
+      "Sniper Attack": 340,
+      "Other Arguments": 176645,
+      "Domestic Violence": 6529,
+      "Gangland Killings": 6619,
+      "Narcotic Drug Laws": 27598,
+      "Other Sex Offenses": 790,
+      "Motor Vehicle Theft": 1569,
+      "Other - not specified": 16095,
+      "Institutional Killings": 1262,
+      "Juvenile Gang Killings": 23278,
+      "All Suspected Felony Type": 4593,
+      "Child Killed by Babysitter": 1128,
+      "Argument of Money or Property": 9870,
+      "Brawl Due to Influence of Alcohol": 8028,
+      "Brawl Due to Influence of Narcotics": 4201,
+      "Prostitution and Commercialized Vice": 452,
+      "Human Trafficking/Commercial Sex Acts": 2,
+      "Human Trafficking/Involuntary Servitude": 1,
+      "All instances where the facts provided do not permit determination of circumstances": 247611
+    },
+    "relationship": {
+      "Son": 10482,
+      "Wife": 22373,
+      "Father": 5264,
+      "Friend": 24713,
+      "In-Law": 3161,
+      "Mother": 5419,
+      "Sister": 1291,
+      "Brother": 5307,
+      "Ex-Wife": 2000,
+      "Husband": 7017,
+      "Stepson": 1272,
+      "Unknown": 359522,
+      "Daughter": 7869,
+      "Employee": 398,
+      "Employer": 543,
+      "Neighbor": 6488,
+      "Stranger": 117664,
+      "Boyfriend": 8319,
+      "Ex-Husband": 556,
+      "Girlfriend": 20662,
+      "Stepfather": 1608,
+      "Stepmother": 239,
+      "Acquaintance": 150986,
+      "Other Family": 11652,
+      "Stepdaugther": 736,
+      "Common-Law Wife": 2214,
+      "Common-Law Husband": 1296,
+      "Homosexual Relationship": 1260,
+      "Other - known to victim": 50355
+    }
+  },
+  "offender": {
+    "age": {
+      "0-9": 281,
+      "10-19": 114979,
+      "20-29": 213606,
+      "30-39": 108970,
+      "40-49": 56476,
+      "50-59": 27485,
+      "60-69": 11132,
+      "70-79": 4324,
+      "80-89": 1703,
+      "Unknown": 224171,
+      "90-Older": 463
+    },
+    "sex": {
+      "Male": 512365,
+      "Female": 62921,
+      "Unknown": 188195,
+      "Not Specified": 16854
+    },
+    "race": {
+      "Asian": 7622,
+      "White": 250215,
+      "Unknown": 197690,
+      "Multiple": 0,
+      "Not Specified": 16849,
+      "Black or African American": 301889,
+      "American Indian or Alaska Native": 5605,
+      "Native Hawaiian or Other Pacific Islander": 465,
+      "Asian, Native Hawaiian, or Other Pacific Islander": 0
+    },
+    "ethnicity": {
+      "Unknown": 146923,
+      "Multiple": 0,
+      "Not Specified": 371477,
+      "Hispanic or Latino": 69128,
+      "Not Hispanic or Latino": 192807
+    }
+  },
+  "cde_properties": {
+    "max_data_date": {
+      "UCR": "12/2026"
+    },
+    "last_refresh_date": {
+      "UCR": "12/15/2026"
+    }
+  }
+}

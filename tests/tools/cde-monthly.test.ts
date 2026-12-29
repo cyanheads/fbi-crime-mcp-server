@@ -70,6 +70,24 @@ function arrestCounts(entity: string, months: Record<string, number | null>): Fb
 }
 
 describe('monthlySeries rows: month keys and order', () => {
+  it('orders rate-only months alongside count-only months across a year boundary', () => {
+    const rows = arrests.rows({
+      actuals: { 'Ohio Arrests': { '12-2022': 0 } },
+      rates: { 'Ohio Arrests': { '01-2023': 1.5 } },
+    });
+    expect(
+      rows?.map(({ year, month, arrest_count, rate_per_100k }) => [
+        year,
+        month,
+        arrest_count,
+        rate_per_100k,
+      ]),
+    ).toEqual([
+      [2022, 12, 0, null],
+      [2023, 1, null, 1.5],
+    ]);
+  });
+
   it('parses MM-YYYY and sorts chronologically across year boundaries from CDE string order', () => {
     const rows = arrests.rows(
       arrestCounts('Ohio', {

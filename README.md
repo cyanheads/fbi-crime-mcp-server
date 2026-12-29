@@ -1,13 +1,13 @@
 <div align="center">
   <h1>@cyanheads/fbi-crime-mcp-server</h1>
-  <p><b>FBI Crime Data Explorer monthly UCR offense rates and counts, hate crime, arrest and NIBRS breakdowns at national, state or agency scope, agency ORI search, annual staffing, LEOKA officer-safety statistics, and BJS weighted national NIBRS estimates via MCP. STDIO or Streamable HTTP.</b>
-  <div>8 Callable Tools • 5 Disabled Tools • 0 Registered Resources • 1 Skill</div>
+  <p><b>FBI Crime Data Explorer annual crime estimates, monthly reported offenses and rates, homicide details, arrests, hate crimes, NIBRS breakdowns, agency ORI search, staffing and officer fatalities, plus BJS national NIBRS estimates via MCP. STDIO or Streamable HTTP.</b>
+  <div>10 Callable Tools • 5 Disabled Tools • 0 Registered Resources • 1 Skill</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.6.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/fbi-crime-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/fbi-crime-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/fbi-crime-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.6.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/fbi-crime-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/fbi-crime-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/fbi-crime-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -29,14 +29,18 @@
 
 ## Overview
 
-US crime statistics from the FBI Crime Data Explorer: monthly offense rates and counts with population and reporting coverage, hate crime, arrest, and NIBRS totals at the national, state, or agency level, agency ORI search by state, annual law enforcement staffing (sworn officers and civilians), and statistics on law enforcement officers killed and assaulted (LEOKA). The Bureau of Justice Statistics (BJS) supplies annual weighted national NIBRS estimates of incidents, offenses, and victimizations.
+The FBI Crime Data Explorer provides annual crime estimates for the nation, states and DC. At national, state or agency scope, query monthly reported offenses and rates, reporting coverage, Supplementary Homicide Reports, hate crimes, arrests, NIBRS breakdowns and annual staffing. Search the state directory for an agency’s ORI.
+
+Officer fatality data from Law Enforcement Officers Killed and Assaulted (LEOKA) is national. The Bureau of Justice Statistics (BJS) supplies weighted annual national NIBRS estimates of incidents, offenses and victimizations.
 
 ### Tools
 
 | Tool | Description |
 |:---|:---|
 | `fbi_search_agencies` | Find agencies in one state and their ORI codes from the CDE agency directory; filter by exact ORI, name words, county, and agency type; paged |
-| `fbi_get_crime_estimates` | Monthly UCR offense rates and counts by national, state, or agency scope, from the CDE summarized endpoint; optional state and national comparison rates |
+| `fbi_get_annual_crime_estimates` | FBI annual offense estimates and rates per 100,000 residents for the nation, states and DC from 1979 |
+| `fbi_get_homicide_details` | Supplementary Homicide Reports by victim, offender, weapon, circumstance and relationship from 1985, with optional monthly counts |
+| `fbi_get_crime_estimates` | Monthly reported UCR offense rates and counts by national, state, or agency scope, from the CDE summarized endpoint; optional state and national comparison rates |
 | `fbi_get_hate_crimes` | Hate crime incidents by bias motivation and category, plus offense, location, offender, and judicial-district breakdowns, 1991 through the current year; opt-in monthly counts, rates, and reporting coverage |
 | `fbi_get_arrests` | Arrest counts by offense, arrestee sex and race, and age group, 1985 through the current year; opt-in monthly counts, rates, and reporting coverage |
 | `fbi_get_nibrs_breakdown` | NIBRS victim, offender, weapon, and related-offense breakdowns for one offense, 1991 through the current year; opt-in monthly offense and clearance counts, rates, and reporting coverage |
@@ -64,6 +68,7 @@ Plugin installs load it from `skills/`; MCP clients that support the Skills exte
 ### `fbi_search_agencies` <sub>tool</sub>
 
 - `state_abbr` (required, two letters, case-insensitive) selects the state directory. An optional `ori` matches exactly nine ASCII letters or digits, case-insensitively. Supply the state even when the ORI is known. Other filters run over the whole state: `name_contains` (every word must appear in the agency name, any order, case-insensitive), `county` (equals any of the agency's counties), and `agency_type` (`City`, `County`, `Other State Agency`, `Other`, `State Police`, `University or College`, or `Tribal`).
+- `name_contains` matches fragments in any order. Accents and apostrophes are ignored, Unicode dashes match hyphens, and whole-word Saint and Sainte also match St and Ste with or without a period. For example, `Saint Paul` finds `St. Paul Police Department`. A nonblank search that loses all its characters matches nothing.
 - `county` ignores case, accents, spaces, periods, apostrophes, and hyphens (`Saint Louis` matches `ST LOUIS`, `Sainte` matches `Ste`, `Doña Ana` matches `DONA ANA`). CDE lists county names without a County, Parish, or Borough suffix and keeps `CITY` on independent cities, so a name that matches no county in the state is retried without one trailing County, Parish, Borough, Census Area, Municipality, or City and Borough (`Bexar County` → `BEXAR`; `Fairfax City` stays `FAIRFAX CITY`).
 - `limit` (default 50) and `offset` (default 0) page the matches, sorted by agency name then ORI. A `limit` above 200 returns 200 agencies with a notice naming both values; with `FBI_CLAMP_LIMITS=false` the schema advertises a maximum of 200 and rejects a larger value.
 - Returns `state_abbr`, `total` (matches before paging), `offset`, `next_offset` (absent on the last page), and `agencies[]` with `ori`, `agency_name`, `agency_type`, `counties`, `is_nibrs`, and `nibrs_start_date` when CDE lists one.
@@ -71,7 +76,32 @@ Plugin installs load it from `skills/`; MCP clients that support the Skills exte
 
 ---
 
+### `fbi_get_annual_crime_estimates` <sub>tool</sub>
+
+Use this for the FBI’s annual estimates, which account for missing reports. California agencies reported 36,419 violent crimes in the 2021 monthly series. The FBI’s 2025 edition estimates 188,343 for that year.
+
+```json
+{"scope":"state","state_abbr":"CA","from_year":2021,"to_year":2021}
+```
+
+- Use `national` without an identifier or `state` with a two-letter state or DC abbreviation. Years start at 1979. A range extending beyond the last published year returns available years and a notice. An entirely unavailable range or territory returns `no_data`.
+- Read `edition`, each year’s `population`, `source` and any `caveats`. Each available offense includes a count and a rate per 100,000 residents. For 2017–2020 the 2025 edition lacks national rows, so `sum_of_states` identifies figures calculated from all 50 states and DC.
+- Check the notice when comparing violent crime across the transition to the revised rape definition. Unavailable legacy or revised counts are null.
+
+---
+
+### `fbi_get_homicide_details` <sub>tool</sub>
+
+Use the same scope, identifier and month window as `fbi_get_crime_estimates`, starting in 1985. Sum `victim.sex` for the Supplementary Homicide Reports victim count. The offense maps cover weapons, circumstances and relationships. Relationships can outnumber victims, and offender totals can differ across demographic categories.
+
+- `include_monthly: true` adds chronological homicide counts. A named series can contain null months. When SHR names no entity, check the identifier before interpreting the empty monthly list.
+- SHR supplies no population or reporting coverage. Low counts can reflect missing reports. An all-zero result can also mean an unknown identifier when monthly counts were omitted.
+
+---
+
 ### `fbi_get_crime_estimates` <sub>tool</sub>
+
+This monthly series counts reported offenses. For the FBI’s annual estimates use `fbi_get_annual_crime_estimates`.
 
 - `scope`: `national` (no identifiers), `state` (only `state_abbr`, two letters), or `agency` (only `ori`, nine letters/digits; find it with `fbi_search_agencies`). Case is normalized to uppercase.
 - `offense`: `violent-crime`, `property-crime`, `robbery`, `burglary`, `larceny`, `motor-vehicle-theft`, `arson`, `aggravated-assault`, `rape`, or `homicide`. Date range runs `from_year`/`from_month` through `to_year`/`to_month` (1985 through the current year; months default to January and December), and the start must not be later than the end. A year after the current UTC year fails with `year_out_of_range`; current-year months past the latest data return null values.
@@ -116,7 +146,7 @@ Plugin installs load it from `skills/`; MCP clients that support the Skills exte
 
 ### `fbi_get_nibrs_estimates` <sub>tool</sub>
 
-Choose one BJS dataset for violent or property incidents, violent or property offenses, victimization counts and percentages, or victimization rates. Filter by year, exact indicator, estimate type, domain, domain value, or stratum. Use `next_offset` when present to continue the same query.
+Choose one BJS dataset for violent or property incidents, violent or property offenses, victimization counts and percentages, or victimization rates. Filter by year, indicator, estimate type, domain, domain value or stratum. After an empty page the server checks text labels and retries unique matches that differ in case or spacing. Read the notice for corrections or an incomplete check. Use `next_offset` when present to continue the same query.
 
 To find exact filter values, set `list_values` to `indicator`, `domain`, `domain_value`, `stratum`, or `year`. All supplied filters apply, including a filter on the field you list. The response contains the selected field, sorted `values` and an empty `estimates` array. Years are integers. Missing domain values are excluded.
 
@@ -126,9 +156,9 @@ To find exact filter values, set `list_values` to `indicator`, `domain`, `domain
 
 Choose a returned label, remove `list_values` and set `stratum` to that label to fetch estimates. Start each new query at offset 0. Check labels for each year before comparing populations.
 
-BJS can refuse a filtered discovery request with HTTP 403 even when it serves estimates for the same label. If you know the label, omit `list_values` and query the estimates directly. A refusal leaves the available values unknown.
+BJS can refuse a filtered discovery request with HTTP 403 even when it serves estimates for the same label. On `bjs_discovery_refused`, omit `list_values` and page through estimates from offset zero with the same filters. A refusal leaves the available values unknown.
 
-Each row carries its revision, suppression status, available uncertainty and the published rate denominator or percentage basis. National victimization rates can refer to all residents, a demographic subgroup, or law enforcement staff. Preserve those units when comparing estimates. [BJS datasets and documentation](https://bjs.ojp.gov/national-incident-based-reporting-system-nibrs-national-estimates-api)
+The text view prints shared fields once per page and puts varying values in a table. Each row carries its revision, suppression status, available uncertainty and the published rate denominator or percentage basis. National victimization rates can refer to all residents, a demographic subgroup, or law enforcement staff. Preserve those units when comparing estimates. [BJS datasets and documentation](https://bjs.ojp.gov/national-incident-based-reporting-system-nibrs-national-estimates-api)
 
 ---
 
@@ -160,17 +190,18 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 
 FBI CDE-specific:
 
+- Annual FBI crime estimates from the CDE historical file and homicide details from `/cde/shr/`
 - CDE summarized endpoint (`/cde/summarized/`) for national, state, and per-agency offense rates and counts across 10 offense types, with opt-in state and national comparison rates
 - CDE agency directory (`/cde/agency/byStateAbbr/`) for ORI discovery by state, name, county, and agency type
 - CDE hate-crime (`/cde/hate-crime/`), arrest (`/cde/arrest/`), and NIBRS (`/cde/nibrs/`) totals at national, state, and agency scope; NIBRS covers 71 offense codes; opt-in monthly counts, rates, and reporting coverage from the same endpoints' `type=counts` view
 - CDE LEOKA endpoint (`/cde/leoka/`) for officer fatality, weapon, and circumstance data by month or year-to-date
 - CDE law enforcement employees endpoint (`/cde/pe/`) for annual sworn-officer and civilian staffing at national, state, and agency scope
 - `DEMO_KEY` works without registration (shared, rate-limited pool); a registered api.data.gov key raises throughput
-- Five retired tools retain disabled reasons on the HTTP landing page; MCP clients discover only the eight callable tools and the `fbi-crime-guide` skill
+- Five retired tools retain disabled reasons on the HTTP landing page; MCP clients discover only the ten callable tools and the `fbi-crime-guide` skill
 
 Agent-friendly output:
 
-- Typed error reasons carry recovery hints for scope, date and period corrections, or unavailable data
+- Temporary source failures identify the service and give retry guidance. Typed error reasons carry recovery hints for scope, date and period corrections, or unavailable data
 - Sparse upstream rates, clearances, counts, populations and coverage surface as `null` rather than fabricated zeros
 - `data_last_updated` and `max_data_date` echo the CDE's own dates
 
@@ -259,7 +290,7 @@ MCP_TRANSPORT_TYPE=http MCP_HTTP_PORT=3010 FBI_API_KEY=... bun run start:http
 
 ### Prerequisites
 
-- [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+- [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 - An [api.data.gov API key](https://api.data.gov/signup/) for the FBI CDE API. `DEMO_KEY` works for testing but is limited to 30 requests an hour and 50 a day per IP address; a registered key allows 1,000 requests an hour.
 
 ### Installation
@@ -361,7 +392,7 @@ The Dockerfile defaults to HTTP transport, stateless session mode, and logs to `
 |:----------|:--------|
 | `src/index.ts` | `createApp()` entry point — registers tools and the skills directory, and inits services. |
 | `src/config` | Server-specific environment variable parsing and validation with Zod. |
-| `src/mcp-server/tools` | Tool definitions (`*.tool.ts`). 8 callable tools and 5 disabled operator entries. |
+| `src/mcp-server/tools` | Tool definitions (`*.tool.ts`). 10 callable tools and 5 disabled operator entries. |
 | `src/mcp-server/resources` | Retired agency/state definitions, not registered. |
 | `src/services` | BJS national estimates and FBI CDE services with response validation and shared retry/timeout logic. |
 | `skills/` | The published `fbi-crime-guide` skill for agents calling the tools. |
@@ -374,7 +405,7 @@ See [`CLAUDE.md`](./CLAUDE.md) for development guidelines and architectural rule
 - Handlers throw, framework catches — no `try/catch` in tool logic
 - Use `ctx.log` for request-scoped logging, `ctx.state` for tenant-scoped storage
 - Register new tools and resources in the arrays passed to `createApp()` in `src/index.ts`
-- The BJS estimates tool calls the public BJS API. The seven CDE tools call the CDE API (`/cde/summarized/`, `/cde/agency/byStateAbbr/`, `/cde/hate-crime/`, `/cde/arrest/`, `/cde/nibrs/`, `/cde/leoka/`, `/cde/pe/`); retired definitions are wrapped with `disabledTool` and omitted from MCP registration
+- The BJS estimates tool calls the public BJS API. The nine CDE tools call the CDE API (`/cde/s3/signedurl`, `/cde/shr/`, `/cde/summarized/`, `/cde/agency/byStateAbbr/`, `/cde/hate-crime/`, `/cde/arrest/`, `/cde/nibrs/`, `/cde/leoka/`, `/cde/pe/`); retired definitions are wrapped with `disabledTool` and omitted from MCP registration
 - Wrap FBI API calls: validate raw → normalize to domain type → return output schema; never fabricate missing fields
 
 ## Contributing

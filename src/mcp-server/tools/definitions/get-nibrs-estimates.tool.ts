@@ -11,10 +11,10 @@ import {
   bjsEstimateType,
   bjsValueField,
   bjsYear,
+  BJS_MAX_LIMIT as MAX_LIMIT,
   queryBjsEstimates,
 } from '@/services/bjs/bjs-service.js';
 
-const MAX_LIMIT = 200;
 const SOURCE = 'BJS NIBRS National Estimates';
 const optionalLabel = blankAsUnset(z.string().trim().min(1).optional());
 
@@ -79,9 +79,18 @@ const estimate = z.object({
 export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
   title: 'BJS NIBRS National Estimates',
   description:
-    'Query current BJS tables for weighted annual national NIBRS estimates of crime reported to law enforcement. Choose a violent or property incident or offense table, or a victimization table. Estimate type filters independently of table name. Returns published standard errors, confidence bounds, suppression flags, and percentage or rate denominators when available. These estimates account for missing reports and differ from FBI CDE counts returned by fbi_get_nibrs_breakdown. Use list_values to discover exact labels for the selected year and filters. See the BJS codebook at https://bjs.ojp.gov/document/nibrs-codebook-supplementary-documentation.pdf for definitions.',
+    'Query current BJS tables for weighted annual national NIBRS estimates of crime reported to law enforcement. Choose a violent or property incident or offense table, or a victimization table. Estimate type filters independently of table name. Returns published standard errors, confidence bounds, suppression flags, and percentage or rate denominators when available. These estimates account for missing reports and differ from FBI CDE counts returned by fbi_get_nibrs_breakdown. Use list_values to discover exact labels for the selected year and filters. Labels match exactly first. On an empty page, retry unique matches that differ only in case or repeated spaces and report corrections. See the BJS codebook at https://bjs.ojp.gov/document/nibrs-codebook-supplementary-documentation.pdf for definitions.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   errors: [
+    {
+      reason: 'bjs_discovery_refused',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'BJS refuses a list_values query with HTTP 403.',
+      recovery:
+        'Available values are unknown. To inspect labels on estimates, omit list_values and page from offset 0 with the same filters.',
+      retryable: false,
+      thrownBy: 'service',
+    },
     {
       reason: 'bjs_html_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -105,11 +114,9 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       'Current BJS table. victimization_counts is the Counts and Percentages table. Either victimization table can contain multiple estimate types.',
     ),
     list_values: blankAsUnset(bjsValueField.optional()).describe(
-      'List distinct values of one field in ascending order instead of fetching estimates. All supplied filters apply, including one on that field. Omit to fetch estimates.',
+      'List distinct values in ascending order under all filters, including a filter on this field. A BJS 403 leaves the values unknown. Omit list_values and page estimates from offset 0 with the same filters to inspect their labels.',
     ),
-    indicator: optionalLabel.describe(
-      'Exact BJS indicator label, such as Robbery or Burglary/B&E.',
-    ),
+    indicator: optionalLabel.describe('BJS indicator label, such as Robbery or Burglary/B&E.'),
     year: bjsYear
       .optional()
       .describe('Four-digit estimate year. Omit for all published years in the current table.'),
@@ -117,13 +124,11 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       'Exact estimate type within the selected table. Omit for all types it publishes.',
     ),
     domain: optionalLabel.describe(
-      'Exact BJS top-level breakdown, such as Weapon involved or Race-specific victimization rate.',
+      'BJS top-level breakdown, such as Weapon involved or Race-specific victimization rate.',
     ),
-    domain_value: optionalLabel.describe(
-      'Exact value within a breakdown, such as Firearms or Black.',
-    ),
+    domain_value: optionalLabel.describe('Value within a breakdown, such as Firearms or Black.'),
     stratum: optionalLabel.describe(
-      'Exact geographic or demographic label, such as National. Labels can change by year. Omit to include every stratum.',
+      'Geographic or demographic label, such as National. Labels can change by year. Omit to include every stratum.',
     ),
     limit: z
       .int()
@@ -172,22 +177,32 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       ),
   }),
   enrichment: {
-    notice: z.string().optional().describe('Explains an empty page or a clamped page size.'),
+    notice: z
+      .string()
+      .optional()
+      .describe(
+        'Reports label corrections, incomplete checks, empty pages or a clamped page size.',
+      ),
   },
   async handler(input, ctx) {
     const limit = Math.min(input.limit, MAX_LIMIT);
-    const page = await queryBjsEstimates({ ...input, limit }, ctx);
+    const { page, notice } = await queryBjsEstimates({ ...input, limit }, ctx);
     const notices = [];
     if (input.limit > limit)
       notices.push(`Requested limit ${input.limit} was reduced to ${limit}.`);
-    if ('values' in page && page.values.length === 0) {
-      notices.push(
-        `BJS returned no ${page.list_values} values at this offset. Check the filters or start at offset 0.`,
-      );
-    } else if (!('values' in page) && page.estimates.length === 0) {
-      notices.push(
-        'BJS returned no matching estimates at this offset. Check the exact labels or start at offset 0.',
-      );
+    if (notice) notices.push(notice);
+    if ('values' in page ? !page.values.length : !page.estimates.length) {
+      const target = input.list_values ? `${input.list_values} values` : 'estimates';
+      if (input.offset) {
+        notices.push(`BJS returned no ${target} at this offset. Restart at offset 0.`);
+      } else if (
+        input.estimate_type ||
+        bjsValueField.options.some((field) => input[field] !== undefined)
+      ) {
+        notices.push(`BJS returned no ${target} for these filters. Try dropping a filter.`);
+      } else {
+        notices.push(`BJS returned no ${target} on the first page.`);
+      }
     }
     if (notices.length) ctx.enrich.notice(notices.join(' '));
     return {
@@ -197,5 +212,33 @@ export const fbiGetNibrsEstimates = tool('fbi_get_nibrs_estimates', {
       offset: input.offset,
       ...page,
     } as const;
+  },
+  format: ({ estimates, values, ...metadata }) => {
+    // JSON cells in a fenced, tab-separated table preserve line breaks, Markdown and types.
+    const lines = ['```text'];
+    for (const [key, value] of Object.entries(metadata)) {
+      lines.push(`${key}: ${JSON.stringify(value)}`);
+    }
+    lines.push(`estimates: ${estimates.length}`);
+    if (values) {
+      lines.push(`values: ${values.length}`);
+      for (const value of values) lines.push(`- ${JSON.stringify(value)}`);
+    }
+    const first = estimates[0];
+    if (first) {
+      const varying: (keyof typeof first)[] = [];
+      for (const key of estimate.keyof().options) {
+        if (estimates.every((row) => row[key] === first[key]))
+          lines.push(`${key}: ${JSON.stringify(first[key])}`);
+        else varying.push(key);
+      }
+      if (varying.length) {
+        lines.push('', varying.join('\t'));
+        for (const row of estimates)
+          lines.push(varying.map((key) => JSON.stringify(row[key])).join('\t'));
+      }
+    }
+    lines.push('```');
+    return [{ type: 'text', text: lines.join('\n') }];
   },
 });

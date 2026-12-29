@@ -15,7 +15,7 @@ import {
 } from '@/mcp-server/tools/cde-totals.js';
 import type { FbiMonthlyCounts } from '@/services/fbi-api/types.js';
 
-/** The `include_monthly` input field of every totals tool. */
+/** The `include_monthly` input field for totals tools with rates and populations. */
 export const includeMonthlyField = z
   .boolean()
   .default(false)
@@ -30,12 +30,12 @@ export const includeMonthlyField = z
  * The call settles once both have, and throws the first failure's own error, never the sibling's
  * abort.
  */
-export async function totalsWithCounts<T>(
+export async function totalsWithCounts<T, C>(
   ctx: Context,
   includeMonthly: boolean,
   totals: (ctx: Context) => Promise<T>,
-  counts: (ctx: Context) => Promise<FbiMonthlyCounts>,
-): Promise<[T, FbiMonthlyCounts | undefined]> {
+  counts: (ctx: Context) => Promise<C>,
+): Promise<[T, C | undefined]> {
   if (!includeMonthly) return [await totals(ctx), undefined];
   const siblings = new AbortController();
   const shared: Context = { ...ctx, signal: AbortSignal.any([ctx.signal, siblings.signal]) };
@@ -109,11 +109,14 @@ function scopedEntity(
   return;
 }
 
-function parseMonthKey(key: string): { year: number; month: number } {
-  const match = MONTH_KEY.exec(key);
-  if (!match)
-    throw serializationError('Malformed FBI counts response: expected MM-YYYY month keys.');
-  return { month: Number(match[1]), year: Number(match[2]) };
+/** Parse CDE's MM-YYYY keys, keeping the original key for each chronological lookup. */
+export function chronologicalMonths(keys: Iterable<string>) {
+  return Array.from(keys, (key) => {
+    const match = MONTH_KEY.exec(key);
+    if (!match)
+      throw serializationError('Malformed FBI counts response: expected MM-YYYY month keys.');
+    return { key, month: Number(match[1]), year: Number(match[2]) };
+  }).sort((a, b) => a.year - b.year || a.month - b.month);
 }
 
 /**
@@ -207,25 +210,22 @@ export function monthlySeries<C extends string, R extends string>(spec: {
       const population = data.populations?.population?.[entity];
       const participated = data.populations?.participated_population?.[entity];
       const coverage = data.tooltips?.['Percent of Population Coverage']?.[entity];
-      return [...keys]
-        .map((key) => ({ key, ...parseMonthKey(key) }))
-        .sort((a, b) => a.year - b.year || a.month - b.month)
-        .map(
-          ({ key, year, month }) =>
-            ({
-              year,
-              month,
-              ...Object.fromEntries(
-                countSeries.map(([field, series]) => [field, series[key] ?? null]),
-              ),
-              ...Object.fromEntries(
-                rateSeries.map(([field, series]) => [field, cdeRate(series[key])]),
-              ),
-              population: population?.[key] ?? null,
-              participated_population: participated?.[key] ?? null,
-              population_coverage_percent: coverage?.[key] ?? null,
-            }) as Row,
-        );
+      return chronologicalMonths(keys).map(
+        ({ key, year, month }) =>
+          ({
+            year,
+            month,
+            ...Object.fromEntries(
+              countSeries.map(([field, series]) => [field, series[key] ?? null]),
+            ),
+            ...Object.fromEntries(
+              rateSeries.map(([field, series]) => [field, cdeRate(series[key])]),
+            ),
+            population: population?.[key] ?? null,
+            participated_population: participated?.[key] ?? null,
+            population_coverage_percent: coverage?.[key] ?? null,
+          }) as Row,
+      );
     },
 
     /** The month table: one row per month, every column, — for a value CDE did not send. */

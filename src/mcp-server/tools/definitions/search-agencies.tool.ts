@@ -3,7 +3,7 @@
  * Fetches one state's full directory, filters it locally by ORI, name words, county, and
  * agency type, sorts by name then ORI, and returns one page — the ORI discovery step
  * for agency scope in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests,
- * fbi_get_nibrs_breakdown, and fbi_get_police_employees.
+ * fbi_get_nibrs_breakdown, fbi_get_homicide_details, and fbi_get_police_employees.
  * @module mcp-server/tools/definitions/search-agencies.tool
  */
 
@@ -148,6 +148,39 @@ function countyFilterMatch(
     : asGiven;
 }
 
+/** Preserve punctuation that distinguishes fragments, such as the hyphen in Wood-Ridge. */
+function nameKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\p{M}'‘’ʻʼ＇`‛]/gu, '')
+    .replace(/\p{Dash}/gu, '-');
+}
+
+/** The added spaces keep an alias from matching part of another word such as Charleston. */
+function saintNameKey(text: string): string {
+  return text.replace(/(?<![\p{L}\p{N}])(?:saint|st)(e)?(?![\p{L}\p{N}])\.?/gu, ' st$1. ');
+}
+
+/** Try literal fragments first so an abbreviation never removes an existing match. */
+function agencyNameFilter(tokens: string[]): (name: string) => boolean {
+  const fragments = tokens.map((token) => {
+    const key = nameKey(token);
+    const alias = saintNameKey(key);
+    return { key, alias: alias === key ? undefined : alias };
+  });
+  return (name) => {
+    const key = nameKey(name.toLowerCase());
+    let expanded: string | undefined;
+    return fragments.every((fragment) => {
+      if (!fragment.key) return false;
+      if (key.includes(fragment.key)) return true;
+      if (!fragment.alias) return false;
+      expanded ??= saintNameKey(key);
+      return expanded.includes(fragment.alias);
+    });
+  };
+}
+
 /** CDE-authored text in a table cell: escape inline markdown and flatten line breaks. */
 function cell(value: string): string {
   return value.replace(/[\\`*_[\]<>|]/g, '\\$&').replace(/\r\n|\r|\n/g, ' ');
@@ -156,7 +189,7 @@ function cell(value: string): string {
 export const fbiSearchAgencies = tool('fbi_search_agencies', {
   title: 'FBI Search Agencies',
   description:
-    "Find law enforcement agencies in one state and their nine-character ORI codes, the identifier agency scope needs in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, and fbi_get_police_employees. Fetches the state's full FBI CDE agency directory, filters it by exact ORI, words in the agency name, county, and agency type, sorts by agency name then ORI, and returns one page with the total match count and next_offset for the following page. Each agency carries its type, counties, and NIBRS reporting status. A code CDE has no directory for (AS, MP, or an unrecognized code) returns zero agencies with a notice.",
+    "Find law enforcement agencies in one state and their nine-character ORI codes, the identifier agency scope needs in fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, fbi_get_homicide_details, and fbi_get_police_employees. Fetches the state's full FBI CDE agency directory, filters it by exact ORI, words in the agency name, county, and agency type, sorts by agency name then ORI, and returns one page with the total match count and next_offset for the following page. Each agency carries its type, counties, and NIBRS reporting status. A code CDE has no directory for (AS, MP, or an unrecognized code) returns zero agencies with a notice.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -175,7 +208,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
       'Exact ORI, nine ASCII letters or digits, case-insensitive. Supply state_abbr separately (e.g. GU for GM0010000).',
     ),
     name_contains: blankAsUnset(z.string().optional()).describe(
-      'Words or word fragments that must all appear in the agency name, in any order, case-insensitively (e.g. "san antonio police").',
+      'Words or fragments that must all appear in the agency name in any order (e.g. "san antonio police"). Ignores case, accents and apostrophes. Dashes match hyphens. Whole words Saint and Sainte also match St and Ste respectively, with or without a period.',
     ),
     county: blankAsUnset(z.string().optional()).describe(
       "County name, e.g. Bexar or Bexar County. CDE lists county names without a County, Parish, or Borough suffix and keeps CITY on independent cities (FAIRFAX CITY beside FAIRFAX), so a name equal to none of the state's counties is retried without a trailing County, Parish, Borough, Census Area, Municipality, or City and Borough. Case, accents, spaces, periods, apostrophes, and hyphens are ignored. The whole words Saint and Sainte match St. and Ste. respectively. Matches an agency when it equals any of the agency's counties, so an agency serving several counties matches each of them.",
@@ -246,7 +279,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
             ori: z
               .string()
               .describe(
-                'Nine-character ORI code; pass it as ori with scope "agency" to fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, or fbi_get_police_employees.',
+                'Nine-character ORI code. Pass it as ori with scope "agency" to fbi_get_crime_estimates, fbi_get_hate_crimes, fbi_get_arrests, fbi_get_nibrs_breakdown, fbi_get_homicide_details, or fbi_get_police_employees.',
               ),
             agency_name: z.string().describe('Agency name as CDE lists it.'),
             agency_type: z.string().describe('CDE agency type, e.g. City, County, State Police.'),
@@ -289,6 +322,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
     const nameTokens = [...new Set((input.name_contains ?? '').toLowerCase().split(/\s+/))].filter(
       Boolean,
     );
+    const nameMatches = nameTokens.length ? agencyNameFilter(nameTokens) : undefined;
     const countyFilter = input.county?.trim();
     // Validation already rejected a limit above the cap unless clamping is on.
     const limit = Math.min(input.limit, LIMIT_CAP);
@@ -321,8 +355,7 @@ export const fbiSearchAgencies = tool('fbi_search_agencies', {
         if (input.agency_type !== undefined && agency.agency_type !== input.agency_type)
           return false;
         if (countyMatches !== undefined && !agency.counties.some(countyMatches)) return false;
-        const name = agency.agency_name.toLowerCase();
-        return nameTokens.every((token) => name.includes(token));
+        return !nameMatches || nameMatches(agency.agency_name);
       })
       .sort(byNameThenOri);
 

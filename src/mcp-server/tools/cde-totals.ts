@@ -13,6 +13,17 @@ import type { CdeScope } from '@/services/fbi-api/types.js';
 /** Category label to count; null means CDE sent no value, never zero. */
 export type CountMap = Record<string, number | null>;
 
+/** CDE supplies these dates for the UCR collection, regardless of the requested series. */
+export const ucrRefreshDate = z
+  .string()
+  .optional()
+  .describe('Date CDE last refreshed UCR data, when supplied.');
+/** The latest UCR month can be later than the last report from a particular agency. */
+export const latestUcrMonth = z
+  .string()
+  .optional()
+  .describe('Latest UCR data month reported by CDE (MM/YYYY), when supplied.');
+
 /** Output fields echoing the applied scope, normalized identifier, and summed window. */
 export const scopeEchoFields = {
   scope: z.enum(['national', 'state', 'agency']).describe('Geographic scope queried.'),

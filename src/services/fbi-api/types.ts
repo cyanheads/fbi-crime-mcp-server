@@ -115,13 +115,13 @@ export type FbiSummarizedResponse = z.infer<typeof FbiSummarizedResponseSchema>;
 export type CdeScope =
   { scope: 'national' } | { scope: 'state'; stateAbbr: string } | { scope: 'agency'; ori: string };
 
-/** Scope and MM-YYYY window for a CDE `{endpoint}/{scope}/{selector}` request. */
+/** Scope and MM-YYYY window for a CDE request with or without a selector. */
 export type CdeScopedWindow = CdeScope & { from: string; to: string };
 
 /** `last_refresh_date` / `max_data_date` maps CDE keys by source system (`UCR`). */
 const CdeDateMapSchema = z.record(z.string(), z.string());
 
-/** The `cde_properties` envelope arrest and NIBRS totals carry. */
+/** The `cde_properties` envelope arrest, NIBRS and SHR totals carry. */
 const CdePropertiesSchema = z
   .object({
     max_data_date: CdeDateMapSchema.nullish(),
@@ -167,6 +167,14 @@ export const FbiArrestTotalsSchema = z.object({
 
 export type FbiArrestTotals = z.infer<typeof FbiArrestTotalsSchema>;
 
+/** Shared NIBRS and SHR demographics. Each group has its own category totals. */
+const DemographicsSchema = z.object({
+  age: CountMapSchema,
+  sex: CountMapSchema,
+  race: CountMapSchema,
+  ethnicity: CountMapSchema,
+});
+
 /**
  * `GET /nibrs/{scope}/{offense}?type=totals`: victim, offender, and offense category counts summed
  * over the window (261 cells in every captured payload; dimensions do not sum to one total). An
@@ -182,17 +190,44 @@ export const FbiNibrsTotalsSchema = z.object({
     ethnicity: CountMapSchema,
     relationship: CountMapSchema,
   }),
-  offender: z.object({
-    age: CountMapSchema,
-    sex: CountMapSchema,
-    race: CountMapSchema,
-    ethnicity: CountMapSchema,
-  }),
+  offender: DemographicsSchema,
   offense: z.object({ weapons: CountMapSchema, related_offenses: CountMapSchema }),
   cde_properties: CdePropertiesSchema,
 });
 
 export type FbiNibrsTotals = z.infer<typeof FbiNibrsTotalsSchema>;
+
+/** `GET /shr/{scope}?type=totals` groups relationships with the offense. */
+export const FbiHomicideTotalsSchema = z.object({
+  victim: DemographicsSchema,
+  offense: z.object({
+    weapons: CountMapSchema,
+    circumstance: CountMapSchema,
+    relationship: CountMapSchema,
+  }),
+  offender: DemographicsSchema,
+  cde_properties: CdePropertiesSchema,
+});
+
+/** SHR counts by category over the requested window. */
+export type FbiHomicideTotals = z.infer<typeof FbiHomicideTotalsSchema>;
+
+/** SHR names at most one entity, even when every month for that entity is null. */
+export const FbiHomicideCountsSchema = z.object({
+  actuals: z
+    .record(
+      z
+        .string()
+        .min(' Offenses'.length + 1)
+        .endsWith(' Offenses'),
+      CountMapSchema.nullable(),
+    )
+    .refine((series) => Object.keys(series).length <= 1)
+    .nullable(),
+});
+
+/** `GET /shr/{scope}?type=counts` has no rates, population or reporting coverage. */
+export type FbiHomicideCounts = z.infer<typeof FbiHomicideCountsSchema>;
 
 /**
  * `GET /{hate-crime|arrest}/{scope}/{selector}?type=counts`: one month series per

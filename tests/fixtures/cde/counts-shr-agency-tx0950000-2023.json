@@ -1,0 +1,32 @@
+{
+  "actuals": {
+    "Hale County Sheriff's Office Offenses": {
+      "01-2023": null,
+      "02-2023": null,
+      "03-2023": null,
+      "04-2023": null,
+      "05-2023": null,
+      "06-2023": null,
+      "07-2023": null,
+      "08-2023": null,
+      "09-2023": null,
+      "10-2023": null,
+      "11-2023": null,
+      "12-2023": null
+    }
+  },
+  "tooltips": {
+    "leftYAxisHeaders": {
+      "yAxisHeaderRates": "Offenses per 100,000 people",
+      "yAxisHeaderActual": "Offenses"
+    }
+  },
+  "cde_properties": {
+    "max_data_date": {
+      "UCR": "12/2026"
+    },
+    "last_refresh_date": {
+      "UCR": "12/15/2026"
+    }
+  }
+}

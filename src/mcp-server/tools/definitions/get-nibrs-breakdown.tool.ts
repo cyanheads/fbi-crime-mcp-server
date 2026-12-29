@@ -22,11 +22,13 @@ import {
   countMap,
   countTable,
   escapeMarkdown,
+  latestUcrMonth,
   scopeEcho,
   scopeEchoFields,
   scopeHeading,
   scopeLabel,
   scopeLine,
+  ucrRefreshDate,
 } from '@/mcp-server/tools/cde-totals.js';
 import { getFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
 
@@ -250,14 +252,8 @@ export const fbiGetNibrsBreakdown = tool('fbi_get_nibrs_breakdown', {
         related_offenses: countMap('Counts by related offense, as CDE labels them.'),
       })
       .describe("CDE's offense section (weapons and related offenses) summed over the window."),
-    data_last_updated: z
-      .string()
-      .optional()
-      .describe('Date CDE last refreshed NIBRS data; absent when CDE omits it.'),
-    max_data_date: z
-      .string()
-      .optional()
-      .describe('Latest data month CDE reports (MM/YYYY); absent when CDE omits it.'),
+    data_last_updated: ucrRefreshDate,
+    max_data_date: latestUcrMonth,
     monthly: MONTHLY.field,
   }),
 

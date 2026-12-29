@@ -9,8 +9,8 @@
  * - CDE base (api.usa.gov/crime/fbi/cde): PARTIALLY ACTIVE.
  *   Working: /leoka/ytd, /leoka/monthly, /summarized/{scope}/{offense}, /agency/byStateAbbr/{state},
  *            /hate-crime/{scope}/{bias}, /arrest/{scope}/{offense}, /nibrs/{scope}/{offense},
- *            /pe, /pe/{state}, /pe/agency/{ori}
- *   Dead: agency profiles, estimates, participation, human trafficking, arson, code tables
+ *            /pe, /pe/{state}, /pe/agency/{ori}, /shr/{scope}, /s3/signedurl
+ *   Dead: agency profiles, legacy estimates endpoint, participation, human trafficking, arson, code tables
  * @module services/fbi-api/fbi-api-service
  */
 
@@ -18,8 +18,9 @@ import { type Context, z } from '@cyanheads/mcp-ts-core';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
 import { McpError, serializationError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
-import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { fetchWithTimeout } from '@cyanheads/mcp-ts-core/utils';
 import type { ServerConfig } from '@/config/server-config.js';
+import { withSourceRetry } from '@/services/source-retry.js';
 import {
   type CdeScopedWindow,
   type CdeYearWindow,
@@ -29,6 +30,10 @@ import {
   type FbiDirectoryAgency,
   type FbiHateCrimeTotals,
   FbiHateCrimeTotalsSchema,
+  type FbiHomicideCounts,
+  FbiHomicideCountsSchema,
+  type FbiHomicideTotals,
+  FbiHomicideTotalsSchema,
   type FbiLeokaChartData,
   FbiLeokaChartSchema,
   type FbiMonthlyCounts,
@@ -75,15 +80,9 @@ function unwrapLeoka(value: unknown, period: 'ytd' | 'monthly'): FbiLeokaChartDa
 }
 
 /**
- * One deadline across every attempt and backoff of a CDE request, in milliseconds. MCP SDK clients
- * give up on a tool call after 60 s by default, so a hung upstream must fail before then.
- */
-const RETRY_DEADLINE_MS = 50_000;
-
-/**
  * The agent's next step for the refusals the api.data.gov gateway answers itself: every 403 is
- * an API_KEY_* code and 429 is OVER_RATE_LIMIT. fetchWithTimeout keeps the gateway's error body,
- * which names the cause, on the server, so the recovery hint carries it instead.
+ * an API_KEY_* code and 429 is OVER_RATE_LIMIT. The recovery hint names the cause without
+ * retaining the gateway's response body.
  */
 const GATEWAY_RECOVERY = new Map<number, string>([
   [
@@ -126,7 +125,8 @@ function withCdeRecovery(error: unknown): unknown {
 export class FbiApiService {
   private readonly cdeBase: string;
   private readonly apiKey: string;
-  private readonly timeoutMs: number;
+  /** Per-attempt timeout for CDE API calls and the files they link to. */
+  readonly timeoutMs: number;
 
   /** Takes the connection settings only; FBI_CLAMP_LIMITS belongs to fbi_search_agencies. */
   constructor(
@@ -161,12 +161,16 @@ export class FbiApiService {
    * unavailable; any other body that is not JSON is malformed and fails once, unretried.
    * @throws SerializationError when the body is not JSON.
    */
-  private async get(url: string, ctx: Context): Promise<unknown> {
-    const text = await withRetry(
+  private async get(url: string, ctx: Context, deadlineMs?: number): Promise<unknown> {
+    const text = await withSourceRetry(
+      'FBI Crime Data Explorer',
+      ctx,
       async ({ signal, remainingMs }) => {
         ctx.log.debug('FBI CDE API request', { endpoint: new URL(url).pathname });
         const response = await fetchWithTimeout(url, Math.min(this.timeoutMs, remainingMs), ctx, {
           signal,
+          // A signing response can contain a temporary download credential.
+          errorBodyLimit: 0,
         }).catch((error: unknown) => {
           throw withCdeRecovery(error);
         });
@@ -178,21 +182,33 @@ export class FbiApiService {
         }
         return body;
       },
-      {
-        operation: 'FbiApiService.get',
-        context: ctx,
-        baseDelayMs: 1500,
-        signal: ctx.signal,
-        deadlineMs: RETRY_DEADLINE_MS,
-      },
+      deadlineMs,
     );
     try {
       return JSON.parse(text);
-    } catch (cause) {
-      throw serializationError('Malformed FBI API response: the body is not JSON.', undefined, {
-        cause,
-      });
+    } catch {
+      // JSON.parse errors can quote the response in the logged cause chain.
+      throw serializationError('Malformed FBI API response: the body is not JSON.');
     }
+  }
+
+  /** Only an empty signing response means CDE has no such edition. Never log the result. */
+  async getAnnualEditionUrl(
+    key: string,
+    ctx: Context,
+    deadlineMs: number,
+  ): Promise<string | undefined> {
+    const url = this.buildUrl(this.cdeBase, '/s3/signedurl', { key });
+    const parsed = z
+      .record(z.string(), z.string().min(1))
+      .safeParse(await this.get(url, ctx, deadlineMs));
+    if (parsed.success) {
+      if (Object.hasOwn(parsed.data, key)) return parsed.data[key];
+      if (Object.keys(parsed.data).length === 0) return undefined;
+    }
+    throw serializationError(
+      'Malformed FBI annual estimates response. Expected a download link for the requested edition.',
+    );
   }
 
   // --- Agency directory ---
@@ -320,6 +336,34 @@ export class FbiApiService {
         'Malformed FBI police employee response: expected year-keyed employee, rate, population and coverage series.',
       );
     return parsed.data;
+  }
+
+  /** SHR has no offense selector and its monthly view contains counts alone. */
+  private async getHomicideView<T>(
+    window: CdeScopedWindow,
+    type: 'totals' | 'counts',
+    schema: z.ZodType<T>,
+    ctx: Context,
+  ): Promise<T> {
+    const url = this.buildUrl(this.cdeBase, `/shr/${scopePath(window)}`, {
+      type,
+      from: window.from,
+      to: window.to,
+    });
+    const parsed = schema.safeParse(await this.get(url, ctx));
+    if (!parsed.success)
+      throw serializationError(`Malformed FBI Supplementary Homicide Reports ${type} response.`);
+    return parsed.data;
+  }
+
+  /** Victim, offense and offender categories reported over the full window. */
+  getHomicideTotals(window: CdeScopedWindow, ctx: Context): Promise<FbiHomicideTotals> {
+    return this.getHomicideView(window, 'totals', FbiHomicideTotalsSchema, ctx);
+  }
+
+  /** The scoped monthly homicide series, including months with no published count. */
+  getHomicideCounts(window: CdeScopedWindow, ctx: Context): Promise<FbiHomicideCounts> {
+    return this.getHomicideView(window, 'counts', FbiHomicideCountsSchema, ctx);
   }
 
   // --- Category totals ---

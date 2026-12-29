@@ -1,0 +1,17 @@
+{
+  "actuals": null,
+  "tooltips": {
+    "leftYAxisHeaders": {
+      "yAxisHeaderRates": "Offenses per 100,000 people",
+      "yAxisHeaderActual": "Offenses"
+    }
+  },
+  "cde_properties": {
+    "max_data_date": {
+      "UCR": "12/2026"
+    },
+    "last_refresh_date": {
+      "UCR": "12/15/2026"
+    }
+  }
+}

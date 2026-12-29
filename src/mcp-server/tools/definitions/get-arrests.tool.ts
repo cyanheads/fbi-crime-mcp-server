@@ -20,10 +20,12 @@ import {
   countMap,
   countTable,
   escapeMarkdown,
+  latestUcrMonth,
   scopeEcho,
   scopeEchoFields,
   scopeHeading,
   scopeLine,
+  ucrRefreshDate,
   zeroCountsNotice,
 } from '@/mcp-server/tools/cde-totals.js';
 import { getFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
@@ -178,14 +180,8 @@ export const fbiGetArrests = tool('fbi_get_arrests', {
     arrestee_race: countMap('Arrests by arrestee race.'),
     male_arrests_by_age: countMap('Arrests of male arrestees by age group.'),
     female_arrests_by_age: countMap('Arrests of female arrestees by age group.'),
-    data_last_updated: z
-      .string()
-      .optional()
-      .describe('Date CDE last refreshed arrest data; absent when CDE omits it.'),
-    max_data_date: z
-      .string()
-      .optional()
-      .describe('Latest data month CDE reports (MM/YYYY); absent when CDE omits it.'),
+    data_last_updated: ucrRefreshDate,
+    max_data_date: latestUcrMonth,
     monthly: MONTHLY.field,
   }),
 

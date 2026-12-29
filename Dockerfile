@@ -14,7 +14,7 @@
 # output. A stage that compiles a native addon needs the target-arch toolchain
 # and cannot cross-compile this way — drop the flag there.
 # ==============================================================================
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS build
 
 WORKDIR /usr/src/app
 
@@ -41,14 +41,14 @@ RUN bun run build
 # Installs the production dependency tree for the target platform. Every step
 # here can run JavaScript — bunfig.toml's security scanner runs as a Bun
 # program, and so does the OTel script — so the stage runs on $BUILDPLATFORM
-# and cross-installs with `--os`/`--cpu`, which pick each platform-specific
+# and cross-installs with `--os`/`--cpu`/`--libc`, which pick each platform-specific
 # optional dependency (native bindings such as DuckDB's) for the target. Only
 # `node_modules` leaves this stage.
 #
 # A clean image rather than `FROM build`: the build stage's node_modules holds
 # devDependencies.
 # ==============================================================================
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS deps
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS deps
 
 WORKDIR /usr/src/app
 
@@ -81,7 +81,7 @@ RUN case "$TARGETARCH" in \
 # runtime is lost.
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --production --omit=peer --frozen-lockfile --ignore-scripts \
-      --os="$TARGETOS" --cpu="$(cat .bun-cpu)"
+      --os="$TARGETOS" --cpu="$(cat .bun-cpu)" --libc=glibc
 
 # Conditionally install OpenTelemetry optional peer dependencies (Tier 3).
 # Installed by default. Omit them for a leaner image at build time
@@ -92,11 +92,8 @@ COPY scripts/install-otel.ts ./scripts/
 ARG OTEL_ENABLED=true
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     if [ "$OTEL_ENABLED" = "true" ]; then \
-      bun scripts/install-otel.ts --os="$TARGETOS" --cpu="$(cat .bun-cpu)"; \
+      bun scripts/install-otel.ts --os="$TARGETOS" --cpu="$(cat .bun-cpu)" --libc=glibc; \
     fi
-
-COPY scripts/prune-musl-packages.ts ./scripts/
-RUN bun scripts/prune-musl-packages.ts
 
 # The seeded scanner served only the installs above; keep it out of the image.
 RUN rm -rf node_modules/@socketsecurity/bun-security-scanner
@@ -109,22 +106,13 @@ RUN rm -rf node_modules/@socketsecurity/bun-security-scanner
 # application. It uses a slim base image and only includes production
 # dependencies and build artifacts.
 # ==============================================================================
-FROM oven/bun:1.4.4-slim AS production
-
-ARG APP_VERSION
+FROM oven/bun:1.5.0-slim AS production
 
 WORKDIR /usr/src/app
 
 # Set the environment to production for performance and to ensure only
 # production dependencies are installed.
 ENV NODE_ENV=production
-
-# OCI image metadata (https://github.com/opencontainers/image-spec/blob/main/annotations.md)
-LABEL org.opencontainers.image.title="fbi-crime-mcp-server"
-LABEL org.opencontainers.image.description="FBI Crime Data Explorer monthly UCR offense rates and counts, hate crime, arrest and NIBRS breakdowns at national, state or agency scope, agency ORI search, annual staffing, LEOKA officer-safety statistics, and BJS weighted national NIBRS estimates via MCP. STDIO or Streamable HTTP."
-LABEL org.opencontainers.image.licenses="Apache-2.0"
-LABEL org.opencontainers.image.version="${APP_VERSION}"
-LABEL org.opencontainers.image.source="https://github.com/cyanheads/fbi-crime-mcp-server"
 
 # Copy the manifest and target-platform production dependencies.
 COPY package.json ./
@@ -161,6 +149,20 @@ EXPOSE ${MCP_HTTP_PORT}
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD bun -e "fetch('http://localhost:' + (process.env.MCP_HTTP_PORT || '3010') + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+# OCI image metadata (https://github.com/opencontainers/image-spec/blob/main/annotations.md)
+# Keep release-specific arguments below RUN steps so they don't invalidate cached layers.
+ARG APP_VERSION
+ARG BUILD_DATE
+ARG VCS_REF
+LABEL org.opencontainers.image.title="fbi-crime-mcp-server"
+LABEL org.opencontainers.image.description="FBI Crime Data Explorer annual crime estimates, monthly reported offenses and rates, homicide details, arrests, hate crimes, NIBRS breakdowns, agency ORI search, staffing and officer fatalities, plus BJS national NIBRS estimates via MCP. STDIO or Streamable HTTP."
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.version="${APP_VERSION}"
+LABEL org.opencontainers.image.source="https://github.com/cyanheads/fbi-crime-mcp-server"
+LABEL org.opencontainers.image.url="https://github.com/cyanheads/fbi-crime-mcp-server"
+LABEL org.opencontainers.image.created="${BUILD_DATE}"
+LABEL org.opencontainers.image.revision="${VCS_REF}"
 
 # The command to start the server
 CMD ["bun", "run", "dist/index.js"]

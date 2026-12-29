@@ -18,7 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fbiGetArrests } from '@/mcp-server/tools/definitions/get-arrests.tool.js';
 import { fbiGetCrimeEstimates } from '@/mcp-server/tools/definitions/get-crime-estimates.tool.js';
 import { fbiGetHateCrimes } from '@/mcp-server/tools/definitions/get-hate-crimes.tool.js';
+import { fbiGetHomicideDetails } from '@/mcp-server/tools/definitions/get-homicide-details.tool.js';
 import { fbiGetNibrsBreakdown } from '@/mcp-server/tools/definitions/get-nibrs-breakdown.tool.js';
+import { fbiGetPoliceEmployees } from '@/mcp-server/tools/definitions/get-police-employees.tool.js';
 import {
   fbiSearchAgencies,
   setLimitClamping,
@@ -485,6 +487,75 @@ describe('fbi_search_agencies filters', () => {
     }
     expect(http.calls).toHaveLength(0);
   });
+});
+
+describe('fbi_search_agencies name spelling', () => {
+  beforeEach(() => {
+    serveDirectory(
+      'MO',
+      directoryOf('MO', [
+        ['MO0000001', 'St. Charles Police Department', 'City', 'ST CHARLES'],
+        ['MO0000002', 'Charleston Police Department', 'City', 'MISSISSIPPI'],
+        ['MO0000003', 'Saint Hedwig Police Department', 'City', 'BEXAR'],
+        ['MO0000004', 'Ste. Genevieve Police Department', 'City', 'STE GENEVIEVE'],
+        ['MO0000005', "Lambert-St. Louis: O'Fallon", 'Other', 'ST LOUIS'],
+        ['MO0000006', 'Ridgewood', 'Other', 'UNION'],
+        ['MO0000007', 'Wood-Ridge', 'City', 'UNION'],
+        ['MO0000008', 'San José Police Department', 'City', 'SANTA CLARA'],
+        ['MO0000009', 'Prince George’s County', 'County', 'PRINCE GEORGES'],
+        ['MO0000010', 'Winston-Salem', 'City', 'FORSYTH'],
+        ['MO0000011', 'Saintly University', 'Other', 'ST CHARLES'],
+      ]),
+    );
+  });
+
+  it.each([
+    ['St. Charles', 'St. Charles Police Department'],
+    ['Saint Charles', 'St. Charles Police Department'],
+    ['St. Hedwig', 'Saint Hedwig Police Department'],
+    ['Sainte Geneviève', 'Ste. Genevieve Police Department'],
+    ['Wood-Ridge', 'Wood-Ridge'],
+    ['San Jose', 'San José Police Department'],
+    ['San Jose\u0301', 'San José Police Department'],
+    ["Prince George's", 'Prince George’s County'],
+    ['Winston–Salem', 'Winston-Salem'],
+    ['Winston−Salem', 'Winston-Salem'],
+    ['Lambert‑Saint Louis', "Lambert-St. Louis: O'Fallon"],
+  ])('finds %s and keeps the source name', async (name_contains, expected) => {
+    const result = await search({ state_abbr: 'MO', name_contains });
+    expect(page(result).agencies.map((a) => a.agency_name)).toEqual([expected]);
+    expect(text(result)).toContain(expected);
+  });
+
+  it.each(["'", '’', '‘', 'ʻ', 'ʼ', '`', '＇', ''])(
+    'combines apostrophe %j, accents, Saint and directory filters',
+    async (mark) => {
+      const result = page(
+        await search({
+          state_abbr: 'mo',
+          name_contains: `O${mark}Fállon SAINT`,
+          county: 'Saint Louis County',
+          agency_type: 'Other',
+          ori: 'mo0000005',
+          limit: 1,
+        }),
+      );
+      expect(result.agencies.map((a) => a.ori)).toEqual(['MO0000005']);
+    },
+  );
+
+  it.each(["'", '\u0301', 'St. University', 'Sainte Charles', 'Saint Genevieve', 'Stly'])(
+    'explains a miss for %j',
+    async (name_contains) => {
+      const result = await search({ state_abbr: 'MO', name_contains });
+      expect(page(result)).toMatchObject({
+        total: 0,
+        agencies: [],
+        notice: expect.stringContaining('name_contains'),
+      });
+      expect(text(result)).toContain('No MO agencies matched');
+    },
+  );
 });
 
 describe('fbi_search_agencies county names', () => {
@@ -1048,6 +1119,8 @@ function checkLinearCpu(
 
 describe('name_contains tokenization timing', () => {
   checkLinearCpu('name_contains', [
+    ['hyphenated Saint variants', (size) => 'St.-'.repeat(size / 4)],
+    ['combining accents and apostrophes', (size) => "a\u0301’'".repeat(size / 4)],
     ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
     ['line breaks throughout', (size) => `${'  \r\n'.repeat(size / 4)}y`],
   ]);
@@ -1067,6 +1140,8 @@ describe('directory ORIs chain into the agency-scope tools', () => {
     const scoped = [
       [fbiGetCrimeEstimates, { offense: 'violent-crime' }],
       [fbiGetHateCrimes, {}],
+      [fbiGetHomicideDetails, {}],
+      [fbiGetPoliceEmployees, {}],
       [fbiGetArrests, {}],
       [fbiGetNibrsBreakdown, { offense: '13A' }],
     ] as const;

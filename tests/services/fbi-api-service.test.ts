@@ -21,6 +21,25 @@ describe('FbiApiService', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps malformed signing responses out of error causes that reach logs', async () => {
+    vi.stubGlobal('fetch', async () => new Response('PRIVATE-SIGNATURE...'));
+    const svc = new FbiApiService(parseConfig(), createInMemoryStorage(), serverConfig);
+    const result = svc.getAnnualEditionUrl('file.csv', createMockContext(), 50_000);
+    await expect(result).rejects.toMatchObject({ code: JsonRpcErrorCode.SerializationError });
+    await expect(result).rejects.not.toHaveProperty('cause', expect.any(SyntaxError));
+  });
+
+  it('does not capture a failed signing response in server-side error data', async () => {
+    vi.stubGlobal('fetch', async () => new Response('PRIVATE-SIGNATURE', { status: 403 }));
+    const svc = new FbiApiService(parseConfig(), createInMemoryStorage(), serverConfig);
+    const result = svc.getAnnualEditionUrl('file.csv', createMockContext(), 50_000);
+    await expect(result).rejects.toMatchObject({ data: { status: 403 } });
+    await expect(result).rejects.not.toHaveProperty(
+      'cause.data.body',
+      expect.stringContaining('PRIVATE-SIGNATURE'),
+    );
+  });
+
   it('classifies an upstream 500 as ServiceUnavailable and retries it', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(

@@ -35,17 +35,55 @@ type Result = Awaited<ReturnType<typeof runToolContract>>;
 function expectParity(result: Result) {
   expect(result.isError).not.toBe(true);
   const [payload, ...trailers] = result.content;
-  if (payload?.type !== 'text') throw new Error('Missing JSON text payload');
+  if (payload?.type !== 'text') throw new Error('Missing estimates text');
   const { notice, ...structured } = z
     .looseObject({ notice: z.string().optional() })
     .parse(result.structuredContent);
-  expect(JSON.parse(payload.text)).toEqual(structured);
+  const lines = payload.text.split('\n');
+  expect(lines.shift()).toBe('```text');
+  expect(lines.pop()).toBe('```');
+  const page = fbiGetNibrsEstimates.output.parse(structured);
+  expect(page).toEqual(structured);
+  const { estimates, values, ...metadata } = page;
+  for (const [key, value] of Object.entries(metadata)) {
+    expect(lines.shift()).toBe(`${key}: ${JSON.stringify(value)}`);
+  }
+  expect(lines.shift()).toBe(`estimates: ${estimates.length}`);
+  if (values) {
+    expect(lines.shift()).toBe(`values: ${values.length}`);
+    expect(lines.splice(0, values.length)).toEqual(values.map((v) => `- ${JSON.stringify(v)}`));
+  }
+  const shared = new Map<string, unknown>();
+  while (lines[0]) {
+    const line = lines.shift();
+    if (!line) throw new Error('Missing shared field');
+    const split = line.indexOf(': ');
+    shared.set(line.slice(0, split), JSON.parse(line.slice(split + 2)));
+  }
+  if (lines.length) {
+    expect(lines.shift()).toBe('');
+    const keys = lines.shift()?.split('\t') ?? [];
+    for (const key of keys) expect(shared.has(key)).toBe(false);
+    expect(
+      lines.map((line) => {
+        const cells = line.split('\t');
+        expect(cells).toHaveLength(keys.length);
+        return {
+          ...Object.fromEntries(shared),
+          ...Object.fromEntries(cells.map((v, i) => [keys[i], JSON.parse(v)])),
+        };
+      }),
+    ).toEqual(estimates);
+  } else {
+    for (const row of estimates) expect(Object.fromEntries(shared)).toEqual(row);
+  }
+  expect(trailers).toHaveLength(notice === undefined ? 0 : 1);
   if (notice !== undefined) {
     expect(trailers).toContainEqual(
       expect.objectContaining({ text: expect.stringContaining(notice) }),
     );
   }
-  return fbiGetNibrsEstimates.output.parse(structured);
+  return page;
 }
 
 let http: ReturnType<typeof createFetchMock>;
@@ -70,6 +108,25 @@ function requestUrl() {
 }
 
 describe('fbi_get_nibrs_estimates', () => {
+  it('preserves duplicate rows and the exact label of a mixed-basis page in one request', async () => {
+    const label = 'A | **B**\n```\nC';
+    reply([weightedRate, weightedRate, { ...weightedRate, estimate_type_detail_rate: label }]);
+    const result = await runToolContract(fbiGetNibrsEstimates, { ...input, indicator: 'Robbery' });
+    const page = expectParity(result);
+    expect(page.estimates.map((row) => row.rate_basis)).toEqual([
+      'Victim rate per 100,000 persons among persons Black',
+      'Victim rate per 100,000 persons among persons Black',
+      label,
+    ]);
+    expect(http.calls).toHaveLength(1);
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining('indicator: "Robbery"'),
+    });
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining('\n\nrate_basis\n'),
+    });
+  });
+
   it('trims supplied labels and leaves ordinary estimate pages unchanged', async () => {
     reply([weightedRate]);
     const result = await runToolContract(fbiGetNibrsEstimates, {
@@ -578,11 +635,266 @@ describe('BJS discovery boundaries', () => {
     });
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({
-      error: { code: JsonRpcErrorCode.Forbidden, data: { status: 403 } },
+      error: {
+        code: JsonRpcErrorCode.Forbidden,
+        data: {
+          status: 403,
+          reason: 'bjs_discovery_refused',
+          retryable: false,
+          recovery: { hint: expect.stringContaining('omit list_values') },
+        },
+      },
     });
     expect(result.structuredContent).not.toHaveProperty('values');
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining('403') });
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('omit list_values') });
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('unknown') });
     expect(http.calls).toHaveLength(1);
+  });
+});
+
+describe('BJS label matching', () => {
+  it.each([
+    [{}, 'on the first page'],
+    [{ list_values: 'indicator', indicator: ' ' }, 'on the first page'],
+    [{ estimate_type: 'rate' }, 'Try dropping a filter'],
+    [{ indicator: 'Robbery' }, 'Try dropping a filter'],
+    [{ domain: 'Unknown', list_values: 'year' }, 'Try dropping a filter'],
+    [{ stratum: 'National' }, 'Try dropping a filter'],
+    [{ domain_value: 'Black' }, 'Try dropping a filter'],
+    [{ year: 1900 }, 'Try dropping a filter'],
+    [{ offset: 50 }, 'Restart at offset 0'],
+  ] as const)('only suggests dropping a supplied filter for %j', async (filters, hint) => {
+    http.route({ match: () => true, respond: () => Response.json([]) });
+    const result = await runToolContract(fbiGetNibrsEstimates, { ...input, ...filters });
+    expectParity(result);
+    const { notice } = z.object({ notice: z.string() }).parse(result.structuredContent);
+    expect(notice).toContain(hint);
+    if (!('year' in filters)) expect(notice).not.toContain('dropping the year');
+    if (hint === 'on the first page') expect(notice).not.toMatch(/filters|dropping/);
+  });
+
+  it.each([
+    ['robbery', ['Robbery', 'ROBBERY'], 'indicator label is ambiguous'],
+    ['Theft', ['Robbery'], 'indicator label is unknown'],
+    ['Robbery', ['ROBBERY', 'Robbery'], 'no estimates for these filters'],
+  ] as const)(
+    'does not broaden %s or replay a partial match',
+    async (indicator, names, expected) => {
+      http.route({
+        match: () => true,
+        respond: (request) => {
+          const column = new URL(request.url).searchParams.get('$order');
+          if (column === 'indicator_name')
+            return Response.json(names.map((indicator_name) => ({ indicator_name })));
+          if (column === 'estimate_geographic_location')
+            return Response.json([{ estimate_geographic_location: 'National' }]);
+          return Response.json([]);
+        },
+      });
+      const result = await runToolContract(fbiGetNibrsEstimates, {
+        ...input,
+        indicator,
+        stratum: indicator === 'Robbery' ? 'National' : 'national',
+      });
+      expect(expectParity(result).estimates).toEqual([]);
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(expected) });
+      if (indicator !== 'Robbery')
+        expect(result.structuredContent).toMatchObject({
+          notice: expect.stringContaining('list_values="indicator"'),
+        });
+      expect(http.calls).toHaveLength(3);
+    },
+  );
+
+  it.each([403, 200])(
+    'keeps the initial empty page when a lookup fails with HTTP %i',
+    async (status) => {
+      vi.useFakeTimers();
+      http.route({
+        match: () => true,
+        respond: (request) =>
+          new URL(request.url).searchParams.has('indicator_name')
+            ? Response.json([])
+            : new Response('<html>Unavailable</html>', { status }),
+      });
+      const pending = runToolContract(fbiGetNibrsEstimates, {
+        ...input,
+        indicator: 'robbery',
+        offset: 7,
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const result = await pending;
+      expect(expectParity(result).estimates).toEqual([]);
+      expect(result.structuredContent).toMatchObject({
+        notice: expect.stringMatching(/incomplete.*offset 0/),
+      });
+      expect(http.calls).toHaveLength(status === 403 ? 2 : 5);
+    },
+  );
+
+  it('shares the original deadline with the lookup and replay', async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    http.route({
+      match: () => true,
+      respond: (request) => {
+        if (new URL(request.url).searchParams.has('indicator_name')) {
+          vi.setSystemTime(start + 12_000);
+          return Response.json([]);
+        }
+        vi.setSystemTime(start + 50_000);
+        return Response.json([{ indicator_name: 'Robbery' }]);
+      },
+    });
+    const result = await runToolContract(fbiGetNibrsEstimates, { ...input, indicator: 'robbery' });
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.Timeout, data: { reason: 'retry_deadline_exceeded' } },
+    });
+    expect(http.calls).toHaveLength(2);
+  });
+
+  it('propagates cancellation during discovery without a replay', async () => {
+    const controller = new AbortController();
+    http.route({
+      match: () => true,
+      respond: (request) => {
+        if (!new URL(request.url).searchParams.has('indicator_name')) controller.abort();
+        return Response.json([]);
+      },
+    });
+    const result = await runToolContract(
+      fbiGetNibrsEstimates,
+      { ...input, indicator: 'robbery' },
+      { context: { signal: controller.signal } },
+    );
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.RequestCancelled },
+    });
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining('operation was aborted'),
+    });
+    expect(http.calls).toHaveLength(2);
+  });
+
+  it('retains a discovery refusal on the corrected request', async () => {
+    http.route({
+      match: () => true,
+      respond: (request) => {
+        const name = new URL(request.url).searchParams.get('indicator_name');
+        if (!name) return Response.json([{ indicator_name: 'Robbery' }]);
+        return name === 'Robbery' ? new Response('Forbidden', { status: 403 }) : Response.json([]);
+      },
+    });
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      indicator: 'robbery',
+      list_values: 'year',
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'bjs_discovery_refused' } },
+    });
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('omit list_values') });
+    expect(http.calls).toHaveLength(3);
+  });
+
+  it('reports empty projections without inferring that no estimates exist', async () => {
+    reply([]);
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      indicator: ' ',
+      year: 2025,
+      list_values: 'domain_value',
+    });
+    expect(expectParity(result).values).toEqual([]);
+    expect(result.structuredContent).toMatchObject({
+      notice: expect.stringContaining('no domain_value values for these filters'),
+    });
+    expect(http.calls).toHaveLength(1);
+  });
+
+  it('checks every named field independently and replays once at the same offset', async () => {
+    http.route({
+      match: () => true,
+      respond: (request) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('$order') === ':id') {
+          return Response.json(
+            params.get('indicator_name') === 'Robbery' ? [weightedRate, weightedRate] : [],
+          );
+        }
+        const column = params.get('$order');
+        return Response.json(
+          column
+            ? [{ [column]: Object.entries(weightedRate).find(([key]) => key === column)?.[1] }]
+            : [],
+        );
+      },
+    });
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      indicator: 'robBerY',
+      domain: 'race-specific    victimization rate',
+      domain_value: 'BLACK',
+      stratum: 'national',
+      year: 2025,
+      estimate_type: 'rate',
+      offset: 1,
+      limit: 1,
+    });
+    expect(expectParity(result)).toMatchObject({
+      offset: 1,
+      next_offset: 2,
+      estimates: [{ indicator: 'Robbery' }],
+    });
+    expect(http.calls).toHaveLength(6);
+    const requests = http.calls.map(({ request }) =>
+      Object.fromEntries(new URL(request.url).searchParams),
+    );
+    for (const lookup of requests.slice(1, -1)) {
+      expect(Object.keys(lookup).every((k) => k.startsWith('$'))).toBe(true);
+      expect(lookup).toMatchObject({ $offset: '0', $limit: '201' });
+    }
+    expect(requests.at(-1)).toMatchObject({
+      indicator_name: 'Robbery',
+      estimate_domain_1: 'Race-specific victimization rate',
+      estimate_domain_2: 'Black',
+      estimate_geographic_location: 'National',
+      time_series_start_year: '2025',
+      estimate_type: 'rate',
+      $offset: '1',
+      $limit: '2',
+    });
+    expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('Robbery') });
+  });
+
+  it('walks past two pages to correct a filter on the projected column', async () => {
+    const rows = Array.from({ length: 400 }, (_, n) => ({ indicator_name: `A${n}` }));
+    rows.push({ indicator_name: 'Robbery' });
+    http.route({
+      match: () => true,
+      respond: (request) => {
+        const params = new URL(request.url).searchParams;
+        const start = Number(params.get('$offset'));
+        const name = params.get('indicator_name');
+        return Response.json(
+          name
+            ? rows.filter((r) => r.indicator_name === name)
+            : rows.slice(start, start + Number(params.get('$limit'))),
+        );
+      },
+    });
+    const result = await runToolContract(fbiGetNibrsEstimates, {
+      ...input,
+      indicator: 'robbery',
+      list_values: 'indicator',
+      limit: 201,
+    });
+    expect(expectParity(result).values).toEqual(['Robbery']);
+    expect(result.structuredContent).toMatchObject({
+      notice: expect.stringMatching(/reduced.*Robbery/),
+    });
+    expect(http.calls).toHaveLength(5);
   });
 });
 
@@ -619,6 +931,7 @@ describe('BJS HTTP failures', () => {
       error: { code: JsonRpcErrorCode.Forbidden, data: { status: 403 } },
     });
     expect(http.calls).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain('omit list_values');
   });
 
   it('retries transient HTML and succeeds when a later response contains estimates', async () => {

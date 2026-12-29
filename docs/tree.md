@@ -1,6 +1,6 @@
 # fbi-crime-mcp-server - Directory Structure
 
-Generated on: 2026-12-26 14:28:07
+Generated on: 2026-12-29 04:04:16
 
 ```text
 fbi-crime-mcp-server/
@@ -138,7 +138,6 @@ fbi-crime-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -157,10 +156,12 @@ fbi-crime-mcp-server/
 │   │   └── tools/
 │   │       ├── definitions/
 │   │       │   ├── get-agency.tool.ts
+│   │       │   ├── get-annual-crime-estimates.tool.ts
 │   │       │   ├── get-arrests.tool.ts
 │   │       │   ├── get-arson.tool.ts
 │   │       │   ├── get-crime-estimates.tool.ts
 │   │       │   ├── get-hate-crimes.tool.ts
+│   │       │   ├── get-homicide-details.tool.ts
 │   │       │   ├── get-human-trafficking.tool.ts
 │   │       │   ├── get-leoka.tool.ts
 │   │       │   ├── get-nibrs-breakdown.tool.ts
@@ -176,9 +177,12 @@ fbi-crime-mcp-server/
 │   ├── services/
 │   │   ├── bjs/
 │   │   │   └── bjs-service.ts
-│   │   └── fbi-api/
-│   │       ├── fbi-api-service.ts
-│   │       └── types.ts
+│   │   ├── fbi-api/
+│   │   │   ├── annual-edition.ts
+│   │   │   ├── annual-estimates.ts
+│   │   │   ├── fbi-api-service.ts
+│   │   │   └── types.ts
+│   │   └── source-retry.ts
 │   └── index.ts
 ├── tests/
 │   ├── config/
@@ -210,6 +214,12 @@ fbi-crime-mcp-server/
 │   │       ├── counts-nibrs-agency-txspd0000-13a-2020.json
 │   │       ├── counts-nibrs-agency-txspd0000-23c-2024.json
 │   │       ├── counts-nibrs-agency-unknown-13a-2023.json
+│   │       ├── counts-shr-agency-tx0950000-2023.json
+│   │       ├── counts-shr-agency-txspd0000-2020-2021.json
+│   │       ├── counts-shr-agency-zx9999999-2019.json
+│   │       ├── counts-shr-national-1985-2026.json
+│   │       ├── counts-shr-national-2023.json
+│   │       ├── counts-shr-state-fl-2019.json
 │   │       ├── hate-agency-txspd0000-2023.json
 │   │       ├── hate-agency-unknown-2023.json
 │   │       ├── hate-national-2020-2022.json
@@ -232,6 +242,12 @@ fbi-crime-mcp-server/
 │   │       ├── pe-national-2026.json
 │   │       ├── pe-state-unknown-2023-2024.json
 │   │       ├── pe-state-wa-2017-2026.json
+│   │       ├── shr-agency-tx0950000-2023.json
+│   │       ├── shr-agency-txspd0000-2020-2021.json
+│   │       ├── shr-agency-zx9999999-2019.json
+│   │       ├── shr-national-1985-2026.json
+│   │       ├── shr-national-2023.json
+│   │       ├── shr-state-fl-2019.json
 │   │       ├── state.json
 │   │       ├── unknown-ori.json
 │   │       ├── ytd-2023.json
@@ -250,10 +266,12 @@ fbi-crime-mcp-server/
 │   │   ├── cde-scoped-range.test.ts
 │   │   ├── cde-totals.test.ts
 │   │   ├── get-agency.tool.test.ts
+│   │   ├── get-annual-crime-estimates.tool.test.ts
 │   │   ├── get-arrests.tool.test.ts
 │   │   ├── get-arson.tool.test.ts
 │   │   ├── get-crime-estimates.tool.test.ts
 │   │   ├── get-hate-crimes.tool.test.ts
+│   │   ├── get-homicide-details.tool.test.ts
 │   │   ├── get-human-trafficking.tool.test.ts
 │   │   ├── get-leoka.tool.test.ts
 │   │   ├── get-nibrs-breakdown.tool.test.ts

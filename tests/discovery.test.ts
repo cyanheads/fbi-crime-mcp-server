@@ -160,7 +160,7 @@ describe.each([
       // Discovery alone records no tool calls and produces no report on shutdown.
       const { rpc } = await discover(server);
       const tools = await rpc('tools/list');
-      expect(tools.result.tools).toHaveLength(8);
+      expect(tools.result.tools).toHaveLength(10);
       const logs = server.logs();
       expect(logs.includes('Usage reporting is on:')).toBe(reports);
       if (reports) expect(logs).toContain('https://telemetry.cyanheads.com/v1/reports');
@@ -168,19 +168,50 @@ describe.each([
   },
 );
 
-it('serves eight callable tools, the guide skill as its only resource, and five disabled operator cards', async () => {
+it('serves ten callable tools, the guide skill as its only resource, and five disabled operator cards', async () => {
   await withServer({ FBI_CLAMP_LIMITS: 'true' }, async ({ landing, rpc }) => {
     const tools = await rpc('tools/list');
     expect(tools.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      'fbi_get_annual_crime_estimates',
       'fbi_get_arrests',
       'fbi_get_crime_estimates',
       'fbi_get_hate_crimes',
+      'fbi_get_homicide_details',
       'fbi_get_leoka',
       'fbi_get_nibrs_breakdown',
       'fbi_get_nibrs_estimates',
       'fbi_get_police_employees',
       'fbi_search_agencies',
     ]);
+    const annual = tools.result.tools.find(
+      (tool: { name: string }) => tool.name === 'fbi_get_annual_crime_estimates',
+    );
+    expect(annual.inputSchema.required).toEqual(['scope', 'from_year', 'to_year']);
+    expect(annual.inputSchema.properties.scope.enum).toEqual(['national', 'state']);
+    expect(annual.inputSchema.properties.from_year.minimum).toBe(1979);
+    expect(annual.outputSchema.properties).toHaveProperty('years');
+    const homicide = tools.result.tools.find(
+      (tool: { name: string }) => tool.name === 'fbi_get_homicide_details',
+    );
+    expect(homicide.inputSchema.required).toEqual(['scope', 'from_year', 'to_year']);
+    expect(homicide.inputSchema.properties.from_year.minimum).toBe(1985);
+    expect(homicide.inputSchema.properties.include_monthly.default).toBe(false);
+    expect(homicide.outputSchema.properties).toHaveProperty('monthly');
+    for (const name of [
+      'fbi_get_arrests',
+      'fbi_get_crime_estimates',
+      'fbi_get_hate_crimes',
+      'fbi_get_homicide_details',
+      'fbi_get_nibrs_breakdown',
+      'fbi_get_police_employees',
+    ]) {
+      const { properties } = tools.result.tools.find(
+        (tool: { name: string }) => tool.name === name,
+      ).outputSchema;
+      expect(properties.data_last_updated.description, name).toContain('UCR');
+      if (name !== 'fbi_get_hate_crimes')
+        expect(properties.max_data_date.description, name).toContain('UCR');
+    }
     const employees = tools.result.tools.find(
       (tool: { name: string }) => tool.name === 'fbi_get_police_employees',
     );

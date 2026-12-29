@@ -24,6 +24,7 @@ import {
   scopeEchoFields,
   scopeHeading,
   scopeLine,
+  ucrRefreshDate,
   zeroCountsNotice,
 } from '@/mcp-server/tools/cde-totals.js';
 import { getFbiApiService } from '@/services/fbi-api/fbi-api-service.js';
@@ -178,10 +179,7 @@ export const fbiGetHateCrimes = tool('fbi_get_hate_crimes', {
       .describe(
         "CDE's bias_section breakdowns summed over the window. Each dimension is counted on its own basis, so the dimensions do not sum to one total or to the incident count.",
       ),
-    data_last_updated: z
-      .string()
-      .optional()
-      .describe('Date CDE last refreshed hate crime data; absent when CDE omits it.'),
+    data_last_updated: ucrRefreshDate,
     monthly: MONTHLY.field,
   }),
 

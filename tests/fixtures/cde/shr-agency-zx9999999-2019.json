@@ -1,0 +1,170 @@
+{
+  "victim": {
+    "age": {
+      "0-9": 0,
+      "10-19": 0,
+      "20-29": 0,
+      "30-39": 0,
+      "40-49": 0,
+      "50-59": 0,
+      "60-69": 0,
+      "70-79": 0,
+      "80-89": 0,
+      "Unknown": 0,
+      "90-Older": 0
+    },
+    "sex": {
+      "Male": 0,
+      "Female": 0,
+      "Unknown": 0,
+      "Not Specified": 0
+    },
+    "race": {
+      "Asian": 0,
+      "White": 0,
+      "Unknown": 0,
+      "Multiple": 0,
+      "Not Specified": 0,
+      "Black or African American": 0,
+      "American Indian or Alaska Native": 0,
+      "Native Hawaiian or Other Pacific Islander": 0,
+      "Asian, Native Hawaiian, or Other Pacific Islander": 0
+    },
+    "ethnicity": {
+      "Unknown": 0,
+      "Multiple": 0,
+      "Not Specified": 0,
+      "Hispanic or Latino": 0,
+      "Not Hispanic or Latino": 0
+    }
+  },
+  "offense": {
+    "weapons": {
+      "Other": 0,
+      "Rifle": 0,
+      "Poison": 0,
+      "Firearm": 0,
+      "Handgun": 0,
+      "Shotgun": 0,
+      "Drowning": 0,
+      "Explosives": 0,
+      "Asphyxiation": 0,
+      "Blunt Object": 0,
+      "Other Firearm": 0,
+      "Personal Weapons": 0,
+      "Motor Vehicle/Vessel": 0,
+      "Fire/Incendiary Device": 0,
+      "Knife/Cutting Instrument": 0,
+      "Pushed or Thrown Out Window": 0,
+      "Drugs/Narcotics/Sleeping Pills": 0,
+      "Strangulation - Include Hanging": 0
+    },
+    "circumstance": {
+      "Rape": 0,
+      "Arson": 0,
+      "Other": 0,
+      "Larceny": 0,
+      "Robbery": 0,
+      "Abortion": 0,
+      "Burglary": 0,
+      "Gambling": 0,
+      "Sniper Attack": 0,
+      "Other Arguments": 0,
+      "Domestic Violence": 0,
+      "Gangland Killings": 0,
+      "Narcotic Drug Laws": 0,
+      "Other Sex Offenses": 0,
+      "Motor Vehicle Theft": 0,
+      "Other - not specified": 0,
+      "Institutional Killings": 0,
+      "Juvenile Gang Killings": 0,
+      "All Suspected Felony Type": 0,
+      "Child Killed by Babysitter": 0,
+      "Argument of Money or Property": 0,
+      "Brawl Due to Influence of Alcohol": 0,
+      "Brawl Due to Influence of Narcotics": 0,
+      "Prostitution and Commercialized Vice": 0,
+      "Human Trafficking/Commercial Sex Acts": 0,
+      "Human Trafficking/Involuntary Servitude": 0,
+      "All instances where the facts provided do not permit determination of circumstances": 0
+    },
+    "relationship": {
+      "Son": 0,
+      "Wife": 0,
+      "Father": 0,
+      "Friend": 0,
+      "In-Law": 0,
+      "Mother": 0,
+      "Sister": 0,
+      "Brother": 0,
+      "Ex-Wife": 0,
+      "Husband": 0,
+      "Stepson": 0,
+      "Unknown": 0,
+      "Daughter": 0,
+      "Employee": 0,
+      "Employer": 0,
+      "Neighbor": 0,
+      "Stranger": 0,
+      "Boyfriend": 0,
+      "Ex-Husband": 0,
+      "Girlfriend": 0,
+      "Stepfather": 0,
+      "Stepmother": 0,
+      "Acquaintance": 0,
+      "Other Family": 0,
+      "Stepdaugther": 0,
+      "Common-Law Wife": 0,
+      "Common-Law Husband": 0,
+      "Homosexual Relationship": 0,
+      "Other - known to victim": 0
+    }
+  },
+  "offender": {
+    "age": {
+      "0-9": 0,
+      "10-19": 0,
+      "20-29": 0,
+      "30-39": 0,
+      "40-49": 0,
+      "50-59": 0,
+      "60-69": 0,
+      "70-79": 0,
+      "80-89": 0,
+      "Unknown": 0,
+      "90-Older": 0
+    },
+    "sex": {
+      "Male": 0,
+      "Female": 0,
+      "Unknown": 0,
+      "Not Specified": 0
+    },
+    "race": {
+      "Asian": 0,
+      "White": 0,
+      "Unknown": 0,
+      "Multiple": 0,
+      "Not Specified": 0,
+      "Black or African American": 0,
+      "American Indian or Alaska Native": 0,
+      "Native Hawaiian or Other Pacific Islander": 0,
+      "Asian, Native Hawaiian, or Other Pacific Islander": 0
+    },
+    "ethnicity": {
+      "Unknown": 0,
+      "Multiple": 0,
+      "Not Specified": 0,
+      "Hispanic or Latino": 0,
+      "Not Hispanic or Latino": 0
+    }
+  },
+  "cde_properties": {
+    "max_data_date": {
+      "UCR": "12/2026"
+    },
+    "last_refresh_date": {
+      "UCR": "12/15/2026"
+    }
+  }
+}
