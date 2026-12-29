@@ -700,7 +700,7 @@ describe('api.data.gov gateway refusals', () => {
     expect(text(result)).toContain('FBI Crime Data Explorer');
     expect(text(result)).toContain('HTTP 500 after 4 attempts');
     expect(text(result)).toContain('Recovery:');
-    expect(text(result)).not.toMatch(/FBI_API_KEY|api.data.gov|quota/);
+    expect(text(result)).not.toMatch(/FBI_API_KEY|api\.data\.gov|quota/);
     expect(text(result)).not.toContain('upstream text');
   });
 });
