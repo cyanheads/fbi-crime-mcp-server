@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-28
+
+Query FBI annual crime estimates from 1979 and Supplementary Homicide Reports from 1985. BJS queries now check label spelling after an empty page.
+
 ## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-12-26
 
 Find the exact labels and years available under a set of BJS filters. Blank optional form fields now behave like omitted fields.

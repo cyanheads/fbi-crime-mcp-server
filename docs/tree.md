@@ -1,6 +1,6 @@
 # fbi-crime-mcp-server - Directory Structure
 
-Generated on: 2026-12-29 04:04:16
+Generated on: 2026-12-29 04:32:02
 
 ```text
 fbi-crime-mcp-server/
@@ -30,6 +30,7 @@ fbi-crime-mcp-server/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
 │   ├── 0.6.x/
+│   ├── 0.7.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md
